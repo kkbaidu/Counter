@@ -1,6 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { uuidv7 } from 'uuidv7';
-import { PRODUCT, expect, expectExactly, numbers, test } from './harness.ts';
+import { PRODUCT, expect, expectExactly, numbers, saleOps, test } from './harness.ts';
 
 test('sales made offline arrive exactly once after reconnecting', async ({ net, sql, device }) => {
   const till = await device().enrol();
@@ -93,11 +92,8 @@ test('browser killed after the server saved the sale but before the till heard',
 
 test('the same upload sent 20 times at once is applied once', async ({ net, sql, request }) => {
   const { token, tillId } = await (await request.get('http://127.0.0.1:56061/dev/token?till=MAD-1')).json();
-  const id = uuidv7();
-  const ops = [
-    { op: 'PUT', table: 'sale', id, data: { till_id: tillId, receipt_no: 'MAD-1-000001', total_pesewas: 3000, device_time: new Date().toISOString() } },
-    { op: 'PUT', table: 'sale_line', id: uuidv7(), data: { sale_id: id, product_id: PRODUCT(3), name: 'Sugar bread', qty: 2, unit_price_pesewas: 1500, line_total_pesewas: 3000 } },
-  ];
+  const ops = saleOps(tillId);
+  const id = ops[0]!.id;
   const post = (body: unknown) => request.post('http://127.0.0.1:56061/upload', { headers: { authorization: `Bearer ${token}` }, data: body as any }).then(r => r.json());
   const results = await Promise.all(Array.from({ length: 20 }, () => post({ ops })));
   expect(results.map(r => r.status).sort()).toEqual(['applied', ...Array(19).fill('duplicate')]);
@@ -105,8 +101,9 @@ test('the same upload sent 20 times at once is applied once', async ({ net, sql,
 
   // the same id with different contents is not a duplicate: it is kept for a manager
   const changed = structuredClone(ops);
-  changed[0]!.data.total_pesewas = 1500;
-  Object.assign(changed[1]!.data, { qty: 1, line_total_pesewas: 1500 });
+  const other = saleOps(tillId, {}, [{ product_id: PRODUCT(3), qty: 1, unit_price_pesewas: 1500, tax_class: 'standard' }]);
+  Object.assign(changed[0]!.data, other[0]!.data);
+  Object.assign(changed[1]!.data, other[1]!.data, { sale_id: id });
   expect((await post({ ops: changed })).status).toBe('rejected');
   expect((await sql.query('SELECT total_pesewas FROM sale')).rows).toEqual([{ total_pesewas: '3000' }]);
   await expect(sql.query('UPDATE sale SET total_pesewas = 0')).rejects.toThrow('append-only');
@@ -142,7 +139,7 @@ test('a refused sale is kept for a manager and does not block the ones behind it
   net.cut();
   await till.sell(1);
   await till.page.evaluate(() => (window as any).counter.completeSale(
-    [{ product_id: '00000000-0000-4000-9000-999999999999', name: 'Not in the catalogue', qty: 1, unit_price_pesewas: 100 }]));
+    [{ product_id: '00000000-0000-4000-9000-999999999999', name: 'Not in the catalogue', qty: 1, unit_price_pesewas: 100, tax_class: 'standard' }]));
   await till.sell(1);
   net.restore();
   await expect(till.page.locator('#sync')).toContainText('Problem: 1 sale(s) refused');

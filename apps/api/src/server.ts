@@ -3,19 +3,21 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { jwtVerify, SignJWT } from 'jose';
 import pg from 'pg';
-import { applyTransaction, type Op, type Who } from './upload.ts';
+import { applyTransaction, asBusiness, type Op, type Who } from './upload.ts';
 
 const env = (name: string) => process.env[name] ?? (() => { throw new Error(`${name} is not set`); })();
 const key = Buffer.from(env('PS_JWT_K'), 'base64url');
-const pool = new pg.Pool({ host: '127.0.0.1', port: 55432, database: 'counter', user: 'postgres', password: env('PG_ADMIN_PASSWORD') });
+const pool = new pg.Pool({ host: '127.0.0.1', port: 55432, database: 'counter', user: 'counter_app', password: env('PG_APP_PASSWORD') });
 pool.on('error', e => console.error('database connection lost:', e.message));
 
 const app = new Hono();
 app.use('*', cors({ origin: ['http://localhost:5190'] }));
 
 // DEVELOPMENT ONLY: stands in for till enrolment and sign-in, which are Phase 1.
+const SAMPLE_BUSINESS = '00000000-0000-4000-8000-000000000001';
 app.get('/dev/token', async c => {
-  const found = await pool.query('SELECT id, business_id, code FROM till WHERE code = $1', [c.req.query('till')]);
+  const found = await asBusiness(pool, c.req.query('business') ?? SAMPLE_BUSINESS,
+    db => db.query('SELECT id, business_id, code FROM till WHERE code = $1', [c.req.query('till')]));
   if (!found.rowCount) return c.json({ error: 'no such till' }, 404);
   const { id, business_id, code } = found.rows[0];
   const now = Math.floor(Date.now() / 1000);

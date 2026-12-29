@@ -1,0 +1,110 @@
+// The database schema (plan, section 6). Change this, then `pnpm db:generate`.
+// Row-level security, grants and triggers are hand-written SQL in ../migrations.
+import { sql } from 'drizzle-orm';
+import { bigint, boolean, check, date, foreignKey, integer, jsonb, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+
+const id = () => uuid('id').primaryKey().defaultRandom();
+const money = (name: string) => bigint(name, { mode: 'number' }).notNull();
+const at = (name: string) => timestamp(name, { withTimezone: true }).notNull();
+const businessId = () => uuid('business_id').notNull().references(() => business.id);
+const TAX_CLASS = sql`tax_class IN ('standard', 'exempt', 'zero')`;
+
+export const business = pgTable('business', {
+  id: id(), name: text('name').notNull(), tin: text('tin'),
+  vatRegistered: boolean('vat_registered').notNull().default(false),
+  pricesIncludeTax: boolean('prices_include_tax').notNull().default(true),
+});
+
+// National rates, the same for every business. A change is a new row.
+export const taxRate = pgTable('tax_rate', {
+  id: id(), taxClass: text('tax_class').notNull(), code: text('code').notNull(),
+  bps: integer('bps').notNull(), startsOn: date('starts_on').notNull(),
+}, t => [
+  unique().on(t.taxClass, t.code, t.startsOn),
+  check('tax_rate_class', sql`tax_class IN ('standard', 'zero')`),
+  check('tax_rate_code', sql`code IN ('NHIL', 'GETFUND', 'VAT')`),
+  check('tax_rate_bps', sql`bps BETWEEN 0 AND 10000`),
+]);
+
+// The (business_id, id) keys let other tables refer to a row only within the same business.
+export const branch = pgTable('branch', {
+  id: id(), businessId: businessId(), code: text('code').notNull(),
+}, t => [unique().on(t.businessId, t.code), unique().on(t.businessId, t.id)]);
+
+export const till = pgTable('till', {
+  id: id(), businessId: businessId(), branchId: uuid('branch_id').notNull(),
+  code: text('code').notNull(), // branch-till, e.g. MAD-1
+}, t => [
+  unique().on(t.businessId, t.code), unique().on(t.businessId, t.id),
+  foreignKey({ columns: [t.businessId, t.branchId], foreignColumns: [branch.businessId, branch.id] }),
+]);
+
+export const product = pgTable('product', {
+  id: id(), businessId: businessId(), name: text('name').notNull(),
+  pricePesewas: money('price_pesewas'),
+  taxClass: text('tax_class').notNull().default('standard'),
+}, t => [
+  unique().on(t.businessId, t.id),
+  check('product_price', sql`price_pesewas >= 0`),
+  check('product_tax_class', TAX_CLASS),
+]);
+
+export const sale = pgTable('sale', {
+  id: uuid('id').primaryKey(), // UUIDv7 made on the till: the idempotency key
+  businessId: businessId(), branchId: uuid('branch_id').notNull(), tillId: uuid('till_id').notNull(),
+  receiptNo: text('receipt_no').notNull(),
+  totalPesewas: money('total_pesewas'), basePesewas: money('base_pesewas'), discountPesewas: money('discount_pesewas'),
+  nhilPesewas: money('nhil_pesewas'), getfundPesewas: money('getfund_pesewas'), vatPesewas: money('vat_pesewas'),
+  vatRegistered: boolean('vat_registered').notNull(), pricesIncludeTax: boolean('prices_include_tax').notNull(),
+  deviceTime: at('device_time'), receivedAt: at('received_at').defaultNow(),
+}, t => [
+  unique().on(t.businessId, t.receiptNo), unique().on(t.businessId, t.id),
+  foreignKey({ columns: [t.businessId, t.branchId], foreignColumns: [branch.businessId, branch.id] }),
+  foreignKey({ columns: [t.businessId, t.tillId], foreignColumns: [till.businessId, till.id] }),
+  check('sale_adds_up', sql`total_pesewas = base_pesewas + nhil_pesewas + getfund_pesewas + vat_pesewas`),
+  check('sale_not_negative', sql`least(total_pesewas, base_pesewas, discount_pesewas, nhil_pesewas, getfund_pesewas, vat_pesewas) >= 0`),
+]);
+
+export const saleLine = pgTable('sale_line', {
+  id: uuid('id').primaryKey(), businessId: businessId(), saleId: uuid('sale_id').notNull(),
+  lineNo: integer('line_no').notNull(), // tax is shared over lines in this order
+  productId: uuid('product_id').notNull(), name: text('name').notNull(),
+  taxClass: text('tax_class').notNull(), qty: integer('qty').notNull(),
+  unitPricePesewas: money('unit_price_pesewas'),
+  lineDiscountPesewas: money('line_discount_pesewas'), saleDiscountPesewas: money('sale_discount_pesewas'),
+  basePesewas: money('base_pesewas'), nhilPesewas: money('nhil_pesewas'),
+  getfundPesewas: money('getfund_pesewas'), vatPesewas: money('vat_pesewas'),
+  lineTotalPesewas: money('line_total_pesewas'),
+}, t => [
+  unique().on(t.saleId, t.lineNo), unique().on(t.businessId, t.id),
+  foreignKey({ columns: [t.businessId, t.saleId], foreignColumns: [sale.businessId, sale.id] }),
+  foreignKey({ columns: [t.businessId, t.productId], foreignColumns: [product.businessId, product.id] }),
+  check('sale_line_qty', sql`qty > 0`),
+  check('sale_line_tax_class', TAX_CLASS),
+  check('sale_line_adds_up', sql`line_total_pesewas = base_pesewas + nhil_pesewas + getfund_pesewas + vat_pesewas`),
+  check('sale_line_not_negative', sql`least(unit_price_pesewas, line_discount_pesewas, sale_discount_pesewas, base_pesewas, nhil_pesewas, getfund_pesewas, vat_pesewas) >= 0`),
+]);
+
+// A sale that was kept but that a manager should look at.
+export const saleFlag = pgTable('sale_flag', {
+  id: id(), businessId: businessId(), saleId: uuid('sale_id').notNull(),
+  reason: text('reason').notNull(), createdAt: at('created_at').defaultNow(),
+}, t => [foreignKey({ columns: [t.businessId, t.saleId], foreignColumns: [sale.businessId, sale.id] })]);
+
+export const stockMovement = pgTable('stock_movement', {
+  id: id(), businessId: businessId(), productId: uuid('product_id').notNull(),
+  qty: integer('qty').notNull(), kind: text('kind').notNull(), saleLineId: uuid('sale_line_id').unique(),
+}, t => [
+  foreignKey({ columns: [t.businessId, t.productId], foreignColumns: [product.businessId, product.id] }),
+  foreignKey({ columns: [t.businessId, t.saleLineId], foreignColumns: [saleLine.businessId, saleLine.id] }),
+]);
+
+export const rejectedWrite = pgTable('rejected_write', {
+  id: id(), businessId: businessId(), tillId: uuid('till_id').notNull(),
+  saleId: text('sale_id').notNull(), receiptNo: text('receipt_no'),
+  reason: text('reason').notNull(), payload: jsonb('payload').notNull(), payloadHash: text('payload_hash').notNull(),
+  createdAt: at('created_at').defaultNow(),
+}, t => [
+  unique().on(t.businessId, t.saleId, t.payloadHash),
+  foreignKey({ columns: [t.businessId, t.tillId], foreignColumns: [till.businessId, till.id] }),
+]);

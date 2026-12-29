@@ -1,5 +1,5 @@
 # Local development only. Every port is bound to 127.0.0.1.
-name: counter-spike
+name: counter
 services:
   postgres:
     image: postgres:17-alpine
@@ -8,13 +8,13 @@ services:
     environment:
       POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:?run pnpm setup first}
       POSTGRES_DB: counter
+      PG_APP_PASSWORD: ${PG_APP_PASSWORD:?run pnpm run setup first}
       PG_REPLICATION_PASSWORD: ${PG_REPLICATION_PASSWORD}
       PG_STORAGE_PASSWORD: ${PG_STORAGE_PASSWORD}
     ports: ["127.0.0.1:55432:5432"]
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./docker/init.sh:/docker-entrypoint-initdb.d/10-counter.sh:ro
-      - ./packages/db/migrations:/migrations:ro
     healthcheck:
       # TCP only: the temporary server used during first-time setup does not listen on TCP
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "counter"]

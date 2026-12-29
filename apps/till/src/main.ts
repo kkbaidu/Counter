@@ -1,19 +1,21 @@
 import { registerSW } from 'virtual:pwa-register';
-import { saleTotal } from '@counter/domain';
-import { completeSale, connect, db, queueLength, till, type CartLine } from './db.ts';
+import { priceSale } from '@counter/domain';
+import { completeSale, connect, db, queueLength, shop, till, type CartLine } from './db.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const money = (p: number) => 'GH₵' + (p / 100).toFixed(2);
 const el = (tag: string, text: string) => Object.assign(document.createElement(tag), { textContent: text });
 let cart: CartLine[] = [];
 let saving = false;
+let settings: Awaited<ReturnType<typeof shop>> = null;
 
 registerSW({ immediate: true });
 
 function drawCart() {
   $('cart').replaceChildren(...cart.map(l => el('li', `${l.qty} × ${l.name}  ${money(l.qty * l.unit_price_pesewas)}`)));
-  $('total').textContent = money(saleTotal(cart));
-  $<HTMLButtonElement>('complete').disabled = saving || !cart.length;
+  const total = !cart.length ? 0 : settings ? priceSale({ ...settings, lines: cart, date: new Date().toISOString().slice(0, 10) }).total_pesewas : null;
+  $('total').textContent = total === null ? '…' : money(total);
+  $<HTMLButtonElement>('complete').disabled = saving || !cart.length || !settings;
 }
 
 // The sale leaves the screen only after it is committed to the till's database: an empty
@@ -54,13 +56,15 @@ async function draw() {
 }
 
 async function drawProducts() {
-  const products = await db.getAll<{ id: string; name: string; price_pesewas: number }>('SELECT * FROM product ORDER BY name');
+  settings = await shop();
+  drawCart();
+  const products = await db.getAll<{ id: string; name: string; price_pesewas: number; tax_class: CartLine['tax_class'] }>('SELECT * FROM product ORDER BY name');
   $('products').replaceChildren(...products.map(p => {
     const b = el('button', `${p.name}  ${money(p.price_pesewas)}`) as HTMLButtonElement;
     b.onclick = () => {
       if (saving) return;
       const line = cart.find(l => l.product_id === p.id);
-      if (line) line.qty++; else cart.push({ product_id: p.id, name: p.name, qty: 1, unit_price_pesewas: p.price_pesewas });
+      if (line) line.qty++; else cart.push({ product_id: p.id, name: p.name, qty: 1, unit_price_pesewas: p.price_pesewas, tax_class: p.tax_class });
       drawCart();
     };
     return b;
@@ -70,7 +74,7 @@ async function drawProducts() {
 $('till').textContent = till.code;
 drawCart();
 await db.init();
-db.onChangeWithCallback({ onChange: () => { void drawProducts(); void draw(); } }, { tables: ['product', 'sale', 'rejected_write', 'ps_crud'], rawTableNames: true, throttleMs: 100 } as any);
+db.onChangeWithCallback({ onChange: () => { void drawProducts(); void draw(); } }, { tables: ['product', 'business', 'tax_rate', 'sale', 'rejected_write', 'ps_crud'], rawTableNames: true, throttleMs: 100 } as any);
 db.registerListener({ statusChanged: () => void draw() });
 await drawProducts();
 await draw();

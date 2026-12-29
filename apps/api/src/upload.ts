@@ -1,7 +1,7 @@
 // Applies one till transaction (a sale and its lines) exactly once.
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
-import { saleProblem } from '@counter/domain';
+import { saleProblem, type LineRecord, type SaleRecord, type TaxRate } from '@counter/domain';
 
 export type Op = { op: string; table: string; id: string; data?: Record<string, any> };
 export type Who = { businessId: string; tillId: string; tillCode: string };
@@ -9,76 +9,137 @@ export type Result = { status: 'applied' | 'duplicate' | 'rejected'; reason?: st
 
 class Rejected extends Error {}
 
-export async function applyTransaction(pool: pg.Pool, who: Who, ops: Op[]): Promise<Result> {
-  const sales = ops.filter(o => o.table === 'sale');
-  const saleId = sales[0]?.id ?? ops[0]!.id;
+const SALE = ['total_pesewas', 'base_pesewas', 'discount_pesewas', 'nhil_pesewas', 'getfund_pesewas', 'vat_pesewas',
+  'vat_registered', 'prices_include_tax'] as const;
+const LINE = ['line_no', 'tax_class', 'qty', 'unit_price_pesewas', 'line_discount_pesewas', 'sale_discount_pesewas',
+  'base_pesewas', 'nhil_pesewas', 'getfund_pesewas', 'vat_pesewas', 'line_total_pesewas'] as const;
+
+type Sale = SaleRecord & { id: string; receipt_no: string; device_time: string };
+type Line = LineRecord & { id: string; product_id: string; name: string };
+
+/** Runs `work` in one transaction that can see only this business's rows. */
+export async function asBusiness<T>(pool: pg.Pool, businessId: string, work: (db: pg.PoolClient) => Promise<T>) {
   const db = await pool.connect();
   try {
     await db.query('BEGIN');
-    // two copies of the same upload arriving together queue up here
-    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [who.businessId + saleId]);
-    const result = await write(db, who, ops);
+    await db.query("SELECT set_config('app.business_id', $1, true)", [businessId]);
+    const result = await work(db);
     await db.query('COMMIT');
     return result;
-  } catch (e: any) {
+  } catch (e) {
     await db.query('ROLLBACK');
-    // Only bad data is rejected. Anything else (database down, a bug) is thrown so the till keeps the sale and retries.
-    const badData = e instanceof Rejected || /^(22|23)/.test(e.code ?? '');
-    if (!badData) throw e;
-    const reason = e instanceof Rejected ? e.message : `database refused it: ${e.constraint ?? e.code}`;
-    const payload = JSON.stringify(ops);
-    await db.query(
-      `INSERT INTO rejected_write (business_id, till_id, sale_id, receipt_no, reason, payload, payload_hash)
-       VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (business_id, sale_id, payload_hash) DO NOTHING`,
-      [who.businessId, who.tillId, saleId, sales[0]?.data?.receipt_no ?? null, reason, payload,
-       createHash('sha256').update(payload).digest('hex')]);
-    return { status: 'rejected', reason };
+    throw e;
   } finally {
     db.release();
   }
 }
 
+export async function applyTransaction(pool: pg.Pool, who: Who, ops: Op[]): Promise<Result> {
+  const sales = ops.filter(o => o.table === 'sale');
+  const saleId = sales[0]?.id ?? ops[0]!.id;
+  try {
+    return await asBusiness(pool, who.businessId, async db => {
+      // two copies of the same upload arriving together queue up here
+      await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [who.businessId + saleId]);
+      return write(db, who, ops);
+    });
+  } catch (e: any) {
+    // Only bad data is rejected. Anything else (database down, a bug) is thrown so the till keeps the sale and retries.
+    const badData = e instanceof Rejected || /^(22|23)/.test(e.code ?? '');
+    if (!badData) throw e;
+    const reason = e instanceof Rejected ? e.message : `database refused it: ${e.constraint ?? e.code}`;
+    const payload = JSON.stringify(ops);
+    await asBusiness(pool, who.businessId, db => db.query(
+      `INSERT INTO rejected_write (business_id, till_id, sale_id, receipt_no, reason, payload, payload_hash)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (business_id, sale_id, payload_hash) DO NOTHING`,
+      [who.businessId, who.tillId, saleId, sales[0]?.data?.receipt_no ?? null, reason, payload,
+       createHash('sha256').update(payload).digest('hex')]));
+    return { status: 'rejected', reason };
+  }
+}
+
+// The till's database has no true or false, only 1 and 0.
+const flag = (v: unknown) => v === 1 || v === true;
+
 async function write(db: pg.PoolClient, who: Who, ops: Op[]): Promise<Result> {
   const sales = ops.filter(o => o.table === 'sale');
-  const lines = ops.filter(o => o.table === 'sale_line');
+  const lineOps = ops.filter(o => o.table === 'sale_line');
   if (ops.some(o => o.op !== 'PUT')) throw new Rejected('a till cannot change or delete records');
-  if (sales.length !== 1 || lines.length !== ops.length - 1) throw new Rejected('expected one sale and its lines');
-  const sale = sales[0]!, s = sale.data ?? {};
-  const l = lines.map(o => ({ id: o.id, ...(o.data as any) }));
-  if (s.till_id !== who.tillId) throw new Rejected('sale belongs to another till');
-  if (!String(s.receipt_no).startsWith(who.tillCode + '-')) throw new Rejected('receipt number belongs to another till');
-  if (l.some(x => x.sale_id !== sale.id)) throw new Rejected('line belongs to another sale');
-  const problem = saleProblem(s as any, l);
-  if (problem) throw new Rejected(problem);
+  if (sales.length !== 1 || lineOps.length !== ops.length - 1) throw new Rejected('expected one sale and its lines');
+  const data = sales[0]!.data ?? {};
+  const sale = { ...data, id: sales[0]!.id, vat_registered: flag(data.vat_registered), prices_include_tax: flag(data.prices_include_tax) } as Sale;
+  if (data.till_id !== who.tillId) throw new Rejected('sale belongs to another till');
+  if (!String(sale.receipt_no).startsWith(who.tillCode + '-')) throw new Rejected('receipt number belongs to another till');
+  if (lineOps.some(o => o.data?.sale_id !== sale.id)) throw new Rejected('line belongs to another sale');
+  const lines = lineOps.map(o => ({ ...o.data, id: o.id }) as Line).sort((a, b) => a.line_no - b.line_no);
+  const flags = await check(db, who, sale, lines);
 
+  const till = await db.query('SELECT branch_id FROM till WHERE id = $1', [who.tillId]);
+  if (!till.rowCount) throw new Rejected('unknown till');
   const inserted = await db.query(
-    `INSERT INTO sale (id, business_id, till_id, receipt_no, total_pesewas, device_time)
-     VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (id) DO NOTHING`,
-    [sale.id, who.businessId, who.tillId, s.receipt_no, s.total_pesewas, s.device_time]);
+    `INSERT INTO sale (id, business_id, branch_id, till_id, receipt_no, device_time, ${SALE.join()})
+     VALUES (${params(6 + SALE.length)}) ON CONFLICT (id) DO NOTHING`,
+    [sale.id, who.businessId, till.rows[0].branch_id, who.tillId, sale.receipt_no, sale.device_time, ...SALE.map(k => sale[k])]);
   if (!inserted.rowCount) {
-    if (await sameAsStored(db, who, sale.id, s, l)) return { status: 'duplicate' };
+    if (await sameAsStored(db, who, sale, lines)) return { status: 'duplicate' };
     throw new Rejected('a different sale already has this id');
   }
-  for (const x of l) {
-    // the product must belong to this business
-    const added = await db.query(
-      `INSERT INTO sale_line (id, business_id, sale_id, product_id, name, qty, unit_price_pesewas, line_total_pesewas)
-       SELECT $1,$2,$3,p.id,$5,$6,$7,$8 FROM product p WHERE p.id = $4 AND p.business_id = $2`,
-      [x.id, who.businessId, sale.id, x.product_id, x.name, x.qty, x.unit_price_pesewas, x.line_total_pesewas]);
-    if (!added.rowCount) throw new Rejected('unknown product');
+  for (const x of lines) {
+    await db.query(
+      `INSERT INTO sale_line (id, business_id, sale_id, product_id, name, ${LINE.join()}) VALUES (${params(5 + LINE.length)})`,
+      [x.id, who.businessId, sale.id, x.product_id, x.name, ...LINE.map(k => x[k])]);
     await db.query(
       `INSERT INTO stock_movement (business_id, product_id, qty, kind, sale_line_id) VALUES ($1,$2,$3,'sale',$4)`,
       [who.businessId, x.product_id, -x.qty, x.id]);
   }
+  for (const reason of flags) {
+    await db.query('INSERT INTO sale_flag (business_id, sale_id, reason) VALUES ($1,$2,$3)', [who.businessId, sale.id, reason]);
+  }
   return { status: 'applied' };
 }
 
-async function sameAsStored(db: pg.PoolClient, who: Who, id: string, s: any, lines: any[]) {
-  const head = await db.query(
-    'SELECT 1 FROM sale WHERE id=$1 AND business_id=$2 AND till_id=$3 AND receipt_no=$4 AND total_pesewas=$5',
-    [id, who.businessId, who.tillId, s.receipt_no, s.total_pesewas]);
-  if (!head.rowCount) return false;
-  const stored = await db.query('SELECT id, product_id, qty, unit_price_pesewas FROM sale_line WHERE sale_id=$1', [id]);
-  const key = (x: any) => [x.id, x.product_id, Number(x.qty), Number(x.unit_price_pesewas)].join('|');
-  return stored.rows.map(key).sort().join() === lines.map(key).sort().join();
+const params = (n: number) => Array.from({ length: n }, (_, i) => `$${i + 1}`).join();
+
+/**
+ * Figures that do not add up are refused. A sale that adds up but disagrees with the server's
+ * catalogue or rates has still happened (the till may have been offline), so it is kept and
+ * what differs is returned for a manager.
+ */
+async function check(db: pg.PoolClient, who: Who, sale: Sale, lines: Line[]): Promise<string[]> {
+  const rates: TaxRate[] = (await db.query('SELECT tax_class, code, bps, starts_on::text AS "from" FROM tax_rate')).rows;
+  const date = new Date(sale.device_time);
+  if (Number.isNaN(date.getTime())) throw new Rejected('sale has no valid time');
+  const day = date.toISOString().slice(0, 10);
+  const flags: string[] = [];
+
+  const problem = saleProblem(sale, lines, day, rates);
+  if (problem) {
+    const earlier = [...new Set(rates.map(r => r.from))].filter(from => from < day);
+    if (!earlier.some(d => !saleProblem(sale, lines, d, rates))) throw new Rejected(problem);
+    flags.push('taxed at an earlier rate');
+  }
+
+  const business = (await db.query('SELECT vat_registered, prices_include_tax FROM business WHERE id = $1', [who.businessId])).rows[0];
+  if (sale.vat_registered !== business.vat_registered || sale.prices_include_tax !== business.prices_include_tax) {
+    flags.push("VAT settings differ from the business's");
+  }
+  for (const l of lines) {
+    // only this business's products can be found
+    const p = (await db.query('SELECT price_pesewas, tax_class FROM product WHERE id = $1', [l.product_id])).rows[0];
+    if (!p) throw new Rejected('unknown product');
+    if (Number(p.price_pesewas) !== l.unit_price_pesewas) flags.push(`line ${l.line_no}: price differs from the catalogue`);
+    if (p.tax_class !== l.tax_class) flags.push(`line ${l.line_no}: tax class differs from the catalogue`);
+  }
+  return flags;
+}
+
+async function sameAsStored(db: pg.PoolClient, who: Who, sale: Sale, lines: Line[]) {
+  // bigint comes back as text, so everything is compared as text
+  const key = (row: any, fields: readonly string[]) => fields.map(k => String(row[k])).join('|');
+  const head = (await db.query(`SELECT till_id, receipt_no, ${SALE.join()} FROM sale WHERE id = $1`, [sale.id])).rows[0];
+  const headFields = ['till_id', 'receipt_no', ...SALE];
+  if (!head || key(head, headFields) !== key({ ...sale, till_id: who.tillId }, headFields)) return false;
+  const stored = (await db.query(`SELECT id, product_id, ${LINE.join()} FROM sale_line WHERE sale_id = $1`, [sale.id])).rows;
+  const lineFields = ['id', 'product_id', ...LINE];
+  return stored.map(r => key(r, lineFields)).sort().join() === lines.map(r => key(r, lineFields)).sort().join();
 }

@@ -2,8 +2,12 @@
 
 Retail point of sale for Ghana. Plan: [docs/01-pos-planning-and-architecture.md](docs/01-pos-planning-and-architecture.md).
 
-So far this repository holds one Phase 0 spike: **does PowerSync keep every offline sale and deliver it exactly once?**
-Result and limits: [docs/adr/0001-offline-sync-powersync.md](docs/adr/0001-offline-sync-powersync.md).
+So far this repository holds:
+
+- the offline sync spike ([ADR 0001](docs/adr/0001-offline-sync-powersync.md));
+- the money and tax rules in `packages/domain` ([ADR 0002](docs/adr/0002-tax-rounding.md));
+- the database with row-level security, and the server's check of each sale ([ADR 0003](docs/adr/0003-database-and-sale-checks.md)).
+
 The till here is a plain test harness, not the approved design.
 
 ## Run the demo
@@ -40,6 +44,8 @@ Use `localhost:5190` as printed. That address goes through the switchable "inter
 ```bash
 pnpm test
 ```
+
+`pnpm stack:up` also applies database migrations; after changing `packages/db/src/schema.ts`, run `pnpm db:generate`.
 
 Uses the Chromium that Playwright manages (`pnpm exec playwright install chromium` on a new machine).
 It deletes the sales in the local test database. `pnpm stack:reset` removes the database entirely.

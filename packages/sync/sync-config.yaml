@@ -5,7 +5,9 @@ streams:
   shop:
     auto_subscribe: true
     queries:
-      - SELECT id, name, price_pesewas FROM product WHERE business_id = auth.parameter('business_id')
-      - SELECT id, till_id, receipt_no, total_pesewas, device_time FROM sale WHERE business_id = auth.parameter('business_id')
-      - SELECT id, sale_id, product_id, name, qty, unit_price_pesewas, line_total_pesewas FROM sale_line WHERE business_id = auth.parameter('business_id')
+      - SELECT id, vat_registered, prices_include_tax FROM business WHERE id = auth.parameter('business_id')
+      - SELECT id, tax_class, code, bps, starts_on FROM tax_rate
+      - SELECT id, name, price_pesewas, tax_class FROM product WHERE business_id = auth.parameter('business_id')
+      - SELECT id, till_id, receipt_no, device_time, total_pesewas, base_pesewas, discount_pesewas, nhil_pesewas, getfund_pesewas, vat_pesewas, vat_registered, prices_include_tax FROM sale WHERE business_id = auth.parameter('business_id')
+      - SELECT id, sale_id, line_no, product_id, name, tax_class, qty, unit_price_pesewas, line_discount_pesewas, sale_discount_pesewas, base_pesewas, nhil_pesewas, getfund_pesewas, vat_pesewas, line_total_pesewas FROM sale_line WHERE business_id = auth.parameter('business_id')
       - SELECT id, till_id, sale_id, receipt_no, reason FROM rejected_write WHERE business_id = auth.parameter('business_id')

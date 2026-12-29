@@ -8,7 +8,8 @@
   "packageManager": "pnpm@12.3.4",
   "scripts": {
     "setup": "node scripts/setup-env.mjs",
-    "stack:up": "docker compose up -d --wait",
+    "stack:up": "docker compose up -d --wait postgres && pnpm --filter @counter/db migrate && docker compose up -d --wait",
+    "db:generate": "pnpm --filter @counter/db generate",
     "stack:down": "docker compose down",
     "stack:reset": "docker compose down -v",
     "build": "pnpm --filter @counter/till build",

@@ -4,12 +4,27 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import pg from 'pg';
+import { uuidv7 } from 'uuidv7';
+import { GHANA_RATES, recordSale, type PriceLine } from '../packages/domain/src/index.ts';
 import { startNetwork } from '../scripts/net.mjs';
 import { startServers } from '../scripts/servers.mjs';
 
 process.loadEnvFile(new URL('../.env', import.meta.url));
 export const APP = 'http://localhost:5190';
 export const PRODUCT = (n: number) => `00000000-0000-4000-9000-${String(n).padStart(12, '0')}`;
+
+export const SHOP = '00000000-0000-4000-8000-000000000001';
+
+/** One upload as a till would send it. */
+export function saleOps(tillId: string, head: Record<string, unknown> = {},
+  items: (PriceLine & { product_id: string })[] = [{ product_id: PRODUCT(3), qty: 2, unit_price_pesewas: 1500, tax_class: 'standard' }]) {
+  const id = uuidv7(), device_time = '2026-12-29T10:00:00.000Z';
+  const { sale, lines } = recordSale({ lines: items, date: device_time.slice(0, 10), vat_registered: true, rates: GHANA_RATES });
+  return [
+    { op: 'PUT', table: 'sale', id, data: { till_id: tillId, receipt_no: 'MAD-1-000001', device_time, ...sale, ...head } as Record<string, unknown> },
+    ...lines.map((l, i) => ({ op: 'PUT', table: 'sale_line', id: uuidv7(), data: { sale_id: id, product_id: items[i]!.product_id, name: 'Item', ...l } as Record<string, unknown> })),
+  ];
+}
 
 type Net = Awaited<ReturnType<typeof startNetwork>>;
 
@@ -65,7 +80,7 @@ export class Device {
     return page.evaluate(async ({ count, product }) => {
       const { completeSale } = (window as any).counter;
       const ids: string[] = [];
-      for (let i = 0; i < count; i++) ids.push((await completeSale([{ product_id: product, name: 'Sugar bread', qty: 2, unit_price_pesewas: 1500 }])).id);
+      for (let i = 0; i < count; i++) ids.push((await completeSale([{ product_id: product, name: 'Sugar bread', qty: 2, unit_price_pesewas: 1500, tax_class: 'standard' }])).id);
       return ids;
     }, { count, product: PRODUCT(3) });
   }
@@ -86,7 +101,7 @@ export const test = base.extend<{ net: Net; sql: pg.Client; device: (code?: stri
     // Test reset only. DELETE, because a TRUNCATE did not reach tills through PowerSync.
     // 'replica' switches off the append-only triggers for this one session.
     await db.query(`SET session_replication_role = replica;
-      DELETE FROM stock_movement; DELETE FROM sale_line; DELETE FROM sale; DELETE FROM rejected_write;
+      DELETE FROM sale_flag; DELETE FROM stock_movement; DELETE FROM sale_line; DELETE FROM sale; DELETE FROM rejected_write;
       SET session_replication_role = origin`);
     await use(db);
     await db.end().catch(() => {});
