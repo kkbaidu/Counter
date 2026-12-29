@@ -20,3 +20,8 @@ export function saleProblem(sale: { total_pesewas: number }, lines: Line[]): str
 }
 
 export const receiptNo = (tillCode: string, n: number) => `${tillCode}-${String(n).padStart(6, '0')}`;
+
+export * from './money.ts';
+export * from './payment.ts';
+export * from './price.ts';
+export { GHANA_RATES, ratesOn, TAX_CLASSES, type TaxAmount, type TaxClass, type TaxCode, type TaxRate } from './tax.ts';
