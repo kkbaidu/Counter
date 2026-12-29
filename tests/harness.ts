@@ -1,0 +1,118 @@
+import { test as base, chromium, expect, type BrowserContext, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import pg from 'pg';
+import { startNetwork } from '../scripts/net.mjs';
+import { startServers } from '../scripts/servers.mjs';
+
+process.loadEnvFile(new URL('../.env', import.meta.url));
+export const APP = 'http://localhost:5190';
+export const PRODUCT = (n: number) => `00000000-0000-4000-9000-${String(n).padStart(12, '0')}`;
+
+type Net = Awaited<ReturnType<typeof startNetwork>>;
+
+/** One physical till: its own browser profile on disk, which survives closing and killing the browser. */
+export class Device {
+  context!: BrowserContext;
+  page!: Page;
+  dir = mkdtempSync(join(tmpdir(), 'counter-till-'));
+  code: string;
+  errors: string[] = [];
+  constructor(code: string) { this.code = code; }
+
+  async open() {
+    this.context = await chromium.launchPersistentContext(this.dir);
+    this.page = await this.newTab();
+    return this;
+  }
+  async newTab() {
+    const page = await this.context.newPage();
+    page.on('pageerror', e => this.errors.push(e.message));
+    page.on('dialog', d => { this.errors.push(d.message()); void d.dismiss(); });
+    await page.goto(`${APP}/?till=${this.code}`);
+    await page.waitForFunction(() => 'counter' in window);
+    return page;
+  }
+  /** First start, with internet: install the app and download the catalogue. */
+  async enrol() {
+    await this.open();
+    await expect(this.page.locator('#sync')).toHaveText('Synced');
+    await expect(this.page.locator('#products button')).toHaveCount(6);
+    await this.page.evaluate(() => navigator.serviceWorker.ready);
+    // the previous test's sales are cleared on the server; wait until that has reached this new till
+    await expect.poll(() => this.receipts()).toEqual([]);
+    return this;
+  }
+  async close() { await this.context.close(); }
+  /** Like pulling the plug: every process of this browser is killed without warning. */
+  async kill() {
+    const gone = new Promise(ok => this.context.once('close', ok));
+    execFileSync('pkill', ['-9', '-f', this.dir]);
+    await gone;
+  }
+  async dispose() { await this.context?.close().catch(() => {}); rmSync(this.dir, { recursive: true, force: true }); }
+
+  /** A sale made by tapping, as a cashier would. */
+  async tapSale(page = this.page, ...products: string[]) {
+    for (const name of products.length ? products : ['Sugar bread']) await page.getByRole('button', { name }).click();
+    await page.getByRole('button', { name: 'Complete cash sale' }).click();
+    await expect(page.locator('#cart li')).toHaveCount(0);
+  }
+  /** The same code path without the clicks, for volume. */
+  sell(count: number, page = this.page) {
+    return page.evaluate(async ({ count, product }) => {
+      const { completeSale } = (window as any).counter;
+      const ids: string[] = [];
+      for (let i = 0; i < count; i++) ids.push((await completeSale([{ product_id: product, name: 'Sugar bread', qty: 2, unit_price_pesewas: 1500 }])).id);
+      return ids;
+    }, { count, product: PRODUCT(3) });
+  }
+  waiting(page = this.page) { return page.evaluate(() => (window as any).counter.queueLength() as Promise<number>); }
+  /** Receipt numbers this till holds, read from its own database. */
+  receipts(page = this.page) {
+    return page.evaluate(async () => (await (window as any).counter.db.getAll('SELECT receipt_no FROM sale ORDER BY receipt_no')).map((r: any) => r.receipt_no as string));
+  }
+}
+
+export const test = base.extend<{ net: Net; sql: pg.Client; device: (code?: string) => Device }, { servers: void }>({
+  servers: [async ({}, use: (value: void) => Promise<void>) => { const stop = await startServers(); await use(); stop(); }, { scope: 'worker', auto: true }],
+  net: async ({}, use) => { const n = await startNetwork(); await use(n); await n.close(); },
+  sql: async ({}, use) => {
+    const db = new pg.Client({ host: '127.0.0.1', port: 55432, database: 'counter', user: 'postgres', password: process.env.PG_ADMIN_PASSWORD });
+    db.on('error', () => {});
+    await db.connect();
+    // Test reset only. DELETE, because a TRUNCATE did not reach tills through PowerSync.
+    // 'replica' switches off the append-only triggers for this one session.
+    await db.query(`SET session_replication_role = replica;
+      DELETE FROM stock_movement; DELETE FROM sale_line; DELETE FROM sale; DELETE FROM rejected_write;
+      SET session_replication_role = origin`);
+    await use(db);
+    await db.end().catch(() => {});
+  },
+  device: async ({}, use) => {
+    const made: Device[] = [];
+    await use((code = 'MAD-1') => { const d = new Device(code); made.push(d); return d; });
+    for (const d of made) await d.dispose();
+    expect(made.flatMap(d => d.errors), 'errors shown by the till').toEqual([]);
+  },
+});
+
+/** The server holds exactly these sales, each once, with its lines and stock movements. */
+export async function expectExactly(sql: pg.Client, receipts: string[]) {
+  const rows = () => sql.query('SELECT receipt_no FROM sale ORDER BY receipt_no').then(r => r.rows.map(x => x.receipt_no));
+  await expect.poll(rows, { timeout: 90_000 }).toEqual([...receipts].sort());
+  const r = (await sql.query(`SELECT
+      (SELECT count(*) FROM sale_line) AS lines,
+      (SELECT count(*) FROM stock_movement) AS movements,
+      (SELECT coalesce(sum(total_pesewas),0) FROM sale) AS sales,
+      (SELECT coalesce(sum(line_total_pesewas),0) FROM sale_line) AS line_sum,
+      (SELECT coalesce(sum(qty),0) FROM sale_line) + (SELECT coalesce(sum(qty),0) FROM stock_movement) AS stock_gap,
+      (SELECT count(*) FROM rejected_write) AS rejected`)).rows[0];
+  expect({ movements: r.movements, sales: r.sales, gap: r.stock_gap, rejected: r.rejected })
+    .toEqual({ movements: r.lines, sales: r.line_sum, gap: '0', rejected: '0' });
+}
+export const numbers = (till: string, from: number, to: number) =>
+  Array.from({ length: to - from + 1 }, (_, i) => `${till}-${String(from + i).padStart(6, '0')}`);
+export { expect };

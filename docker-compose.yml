@@ -1,0 +1,45 @@
+# Local development only. Every port is bound to 127.0.0.1.
+name: counter-spike
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    command: ["postgres", "-c", "wal_level=logical"]
+    environment:
+      POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:?run pnpm setup first}
+      POSTGRES_DB: counter
+      PG_REPLICATION_PASSWORD: ${PG_REPLICATION_PASSWORD}
+      PG_STORAGE_PASSWORD: ${PG_STORAGE_PASSWORD}
+    ports: ["127.0.0.1:55432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/init.sh:/docker-entrypoint-initdb.d/10-counter.sh:ro
+      - ./packages/db/migrations:/migrations:ro
+    healthcheck:
+      # TCP only: the temporary server used during first-time setup does not listen on TCP
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "counter"]
+      interval: 2s
+      retries: 30
+
+  powersync:
+    image: journeyapps/powersync-service:1.32.4
+    depends_on:
+      postgres: { condition: service_healthy }
+    command: ["start", "-r", "unified"]
+    # the service exits when Postgres restarts, so it must be restarted
+    restart: unless-stopped
+    environment:
+      POWERSYNC_CONFIG_PATH: /config/service.yaml
+      PS_SOURCE_URI: postgresql://powersync_role:${PG_REPLICATION_PASSWORD}@postgres:5432/counter
+      PS_STORAGE_URI: postgresql://powersync_storage:${PG_STORAGE_PASSWORD}@postgres:5432/powersync_storage
+      PS_JWT_K: ${PS_JWT_K}
+    ports: ["127.0.0.1:58080:8080"]
+    volumes:
+      - ./packages/sync:/config:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/probes/liveness').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 3s
+      retries: 40
+
+volumes:
+  pgdata:

@@ -1,0 +1,29 @@
+{
+  "name": "counter",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@12.3.4",
+  "scripts": {
+    "setup": "node scripts/setup-env.mjs",
+    "stack:up": "docker compose up -d --wait",
+    "stack:down": "docker compose down",
+    "stack:reset": "docker compose down -v",
+    "build": "pnpm --filter @counter/till build",
+    "demo": "pnpm build && node scripts/demo.mjs",
+    "test:unit": "node --test packages/domain/src/*.test.ts",
+    "test:sync": "pnpm build && playwright test",
+    "test": "pnpm test:unit && pnpm test:sync",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.58.2",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "pg": "^8.23.1",
+    "typescript": "^7.1.2",
+    "uuidv7": "^1.2.1"
+  }
+}

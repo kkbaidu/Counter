@@ -1,0 +1,45 @@
+# Counter
+
+Retail point of sale for Ghana. Plan: [docs/01-pos-planning-and-architecture.md](docs/01-pos-planning-and-architecture.md).
+
+So far this repository holds one Phase 0 spike: **does PowerSync keep every offline sale and deliver it exactly once?**
+Result and limits: [docs/adr/0001-offline-sync-powersync.md](docs/adr/0001-offline-sync-powersync.md).
+The till here is a plain test harness, not the approved design.
+
+## Run the demo
+
+Needs Docker running, Node 24 and pnpm.
+
+```bash
+pnpm install
+```
+```bash
+pnpm run setup
+```
+```bash
+pnpm stack:up
+```
+```bash
+pnpm demo
+```
+
+Open the two till links it prints (Chrome or Edge). In the terminal: `c` cuts or restores the internet,
+`l` loses the reply to the next upload, `s` shows what the server has, `q` quits.
+
+Try this:
+
+1. Wait for **Synced**, then press `c`. The till says **Offline**.
+2. Sell a few items. Close the tab, or quit the browser. Open the link again: the app opens and the sales are still waiting.
+3. Press `s`: the server has none of them yet.
+4. Press `c` again. The till says **Synced**, and `s` shows each sale once.
+
+Use `localhost:5190` as printed. That address goes through the switchable "internet".
+
+## Test
+
+```bash
+pnpm test
+```
+
+Uses the Chromium that Playwright manages (`pnpm exec playwright install chromium` on a new machine).
+It deletes the sales in the local test database. `pnpm stack:reset` removes the database entirely.

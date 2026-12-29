@@ -1,0 +1,11 @@
+# A till receives only its own business's rows: business_id comes from the signed token.
+config:
+  edition: 3
+streams:
+  shop:
+    auto_subscribe: true
+    queries:
+      - SELECT id, name, price_pesewas FROM product WHERE business_id = auth.parameter('business_id')
+      - SELECT id, till_id, receipt_no, total_pesewas, device_time FROM sale WHERE business_id = auth.parameter('business_id')
+      - SELECT id, sale_id, product_id, name, qty, unit_price_pesewas, line_total_pesewas FROM sale_line WHERE business_id = auth.parameter('business_id')
+      - SELECT id, till_id, sale_id, receipt_no, reason FROM rejected_write WHERE business_id = auth.parameter('business_id')

@@ -1,0 +1,22 @@
+replication:
+  connections:
+    - type: postgresql
+      uri: !env PS_SOURCE_URI
+      sslmode: disable # local Docker network only
+storage:
+  type: postgresql
+  uri: !env PS_STORAGE_URI
+  sslmode: disable
+port: 8080
+sync_config:
+  path: sync-config.yaml
+client_auth:
+  audience: ['counter-dev']
+  jwks:
+    keys:
+      - kty: oct # development only; production needs an asymmetric key
+        alg: HS256
+        kid: dev
+        k: !env PS_JWT_K
+telemetry:
+  disable_telemetry_sharing: true

@@ -1,0 +1,85 @@
+import { registerSW } from 'virtual:pwa-register';
+import { saleTotal } from '@counter/domain';
+import { completeSale, connect, db, queueLength, till, type CartLine } from './db.ts';
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const money = (p: number) => 'GH₵' + (p / 100).toFixed(2);
+const el = (tag: string, text: string) => Object.assign(document.createElement(tag), { textContent: text });
+let cart: CartLine[] = [];
+let saving = false;
+
+registerSW({ immediate: true });
+
+function drawCart() {
+  $('cart').replaceChildren(...cart.map(l => el('li', `${l.qty} × ${l.name}  ${money(l.qty * l.unit_price_pesewas)}`)));
+  $('total').textContent = money(saleTotal(cart));
+  $<HTMLButtonElement>('complete').disabled = saving || !cart.length;
+}
+
+// The sale leaves the screen only after it is committed to the till's database: an empty
+// cart tells the cashier it is safe to close the lid or lose power.
+$('complete').onclick = async () => {
+  saving = true;
+  drawCart();
+  try {
+    await completeSale(cart);
+    cart = [];
+  } catch (e) {
+    alert(`Sale not saved: ${e}`);
+  }
+  saving = false;
+  drawCart();
+};
+
+let drawing = false, again = false;
+async function draw() {
+  if (drawing) { again = true; return; }
+  drawing = true;
+  do {
+    again = false;
+    const waiting = await queueLength();
+    const rejected = await db.getAll<{ receipt_no: string; reason: string }>('SELECT receipt_no, reason FROM rejected_write WHERE till_id = ? ORDER BY receipt_no', [till.id]);
+    const status = db.currentStatus;
+    const [state, text] = rejected.length ? ['problem', `Problem: ${rejected.length} sale(s) refused. A manager must look.`]
+      : !status.connected ? ['offline', `Offline. ${waiting} sale(s) waiting.`]
+      : waiting ? ['waiting', `Sending. ${waiting} sale(s) waiting.`]
+      : status.hasSynced ? ['synced', 'Synced'] : ['waiting', 'Downloading the shop…'];
+    Object.assign($('sync'), { textContent: text }).dataset.state = state;
+    $('problems').replaceChildren(...rejected.map(r => el('li', `${r.receipt_no}: ${r.reason}`)));
+    const sales = await db.getAll<{ receipt_no: string; total_pesewas: number }>('SELECT receipt_no, total_pesewas FROM sale ORDER BY device_time DESC LIMIT 30');
+    $('count').textContent = `(${(await db.get<{ n: number }>('SELECT COUNT(*) AS n FROM sale')).n})`;
+    $('sales').replaceChildren(...sales.map(s => el('li', `${s.receipt_no}  ${money(s.total_pesewas)}`)));
+  } while (again);
+  drawing = false;
+}
+
+async function drawProducts() {
+  const products = await db.getAll<{ id: string; name: string; price_pesewas: number }>('SELECT * FROM product ORDER BY name');
+  $('products').replaceChildren(...products.map(p => {
+    const b = el('button', `${p.name}  ${money(p.price_pesewas)}`) as HTMLButtonElement;
+    b.onclick = () => {
+      if (saving) return;
+      const line = cart.find(l => l.product_id === p.id);
+      if (line) line.qty++; else cart.push({ product_id: p.id, name: p.name, qty: 1, unit_price_pesewas: p.price_pesewas });
+      drawCart();
+    };
+    return b;
+  }));
+}
+
+$('till').textContent = till.code;
+drawCart();
+await db.init();
+db.onChangeWithCallback({ onChange: () => { void drawProducts(); void draw(); } }, { tables: ['product', 'sale', 'rejected_write', 'ps_crud'], rawTableNames: true, throttleMs: 100 } as any);
+db.registerListener({ statusChanged: () => void draw() });
+await drawProducts();
+await draw();
+void connect();
+
+// ask the browser not to evict the database, and say so if it refuses
+if (!(await navigator.storage.persisted()) && !(await navigator.storage.persist())) {
+  Object.assign($('storage'), { hidden: false, textContent: 'This browser may clear unsynced sales if it runs low on space. Install the app and sync often.' });
+}
+
+// for the automated tests and the demo only
+Object.assign(window, { counter: { db, till, completeSale, queueLength } });
