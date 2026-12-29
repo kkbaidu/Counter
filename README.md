@@ -57,6 +57,8 @@ Then, with `pnpm demo` running, open `http://localhost:5190/office.html` (use `l
 pnpm test
 ```
 
+GitHub runs the typecheck and these tests on every push to `main` and every pull request ([workflow](.github/workflows/ci.yml)).
+
 `pnpm stack:up` also applies database migrations; after changing `packages/db/src/schema.ts`, run `pnpm db:generate`.
 
 Uses the Chromium that Playwright manages (`pnpm exec playwright install chromium` on a new machine).
