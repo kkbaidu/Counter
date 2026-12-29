@@ -18,6 +18,9 @@ export const schema = new Schema({
     getfund_pesewas: column.integer, vat_pesewas: column.integer, line_total_pesewas: column.integer,
   }, { indexes: { sale: ['sale_id'] } }),
   rejected_write: new Table({ till_id: column.text, sale_id: column.text, receipt_no: column.text, reason: column.text }),
-  // never uploaded: the till's own receipt counter
+  // never uploaded: which till this is, and its own receipt counter
+  device: new Table(
+    { till_id: column.text, code: column.text, credential: column.text, last_receipt_no: column.integer, revoked: column.integer },
+    { localOnly: true }),
   till_counter: new Table({ last_no: column.integer }, { localOnly: true }),
 });

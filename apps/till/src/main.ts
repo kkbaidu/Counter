@@ -1,6 +1,6 @@
 import { registerSW } from 'virtual:pwa-register';
 import { priceSale } from '@counter/domain';
-import { completeSale, connect, db, queueLength, shop, till, type CartLine } from './db.ts';
+import { completeSale, connect, db, enrol, loadTill, queueLength, shop, till, type CartLine } from './db.ts';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const money = (p: number) => 'GH₵' + (p / 100).toFixed(2);
@@ -15,7 +15,23 @@ function drawCart() {
   $('cart').replaceChildren(...cart.map(l => el('li', `${l.qty} × ${l.name}  ${money(l.qty * l.unit_price_pesewas)}`)));
   const total = !cart.length ? 0 : settings ? priceSale({ ...settings, lines: cart, date: new Date().toISOString().slice(0, 10) }).total_pesewas : null;
   $('total').textContent = total === null ? '…' : money(total);
-  $<HTMLButtonElement>('complete').disabled = saving || !cart.length || !settings;
+  $<HTMLButtonElement>('complete').disabled = saving || !cart.length || !settings || !till || till.revoked;
+}
+
+$<HTMLFormElement>('enrol').onsubmit = async event => {
+  event.preventDefault();
+  $('enrol-error').textContent = '';
+  try {
+    await enrol($<HTMLInputElement>('code').value);
+    location.reload(); // starts sync afresh as this till
+  } catch (e) {
+    $('enrol-error').textContent = e instanceof Error ? e.message : String(e);
+  }
+};
+
+function drawTill() {
+  $('till').textContent = till?.code ?? '';
+  $('enrol').hidden = !!till && !till.revoked;
 }
 
 // The sale leaves the screen only after it is committed to the till's database: an empty
@@ -39,10 +55,15 @@ async function draw() {
   drawing = true;
   do {
     again = false;
+    await loadTill();
+    drawTill();
+    drawCart();
     const waiting = await queueLength();
-    const rejected = await db.getAll<{ receipt_no: string; reason: string }>('SELECT receipt_no, reason FROM rejected_write WHERE till_id = ? ORDER BY receipt_no', [till.id]);
+    const rejected = await db.getAll<{ receipt_no: string; reason: string }>('SELECT receipt_no, reason FROM rejected_write WHERE till_id = ? ORDER BY receipt_no', [till?.id ?? '']);
     const status = db.currentStatus;
-    const [state, text] = rejected.length ? ['problem', `Problem: ${rejected.length} sale(s) refused. A manager must look.`]
+    const [state, text] = !till ? ['offline', 'Not enrolled.']
+      : till.revoked ? ['problem', `This till has been turned off. Ask the owner. ${waiting} sale(s) waiting.`]
+      : rejected.length ? ['problem', `Problem: ${rejected.length} sale(s) refused. A manager must look.`]
       : !status.connected ? ['offline', `Offline. ${waiting} sale(s) waiting.`]
       : waiting ? ['waiting', `Sending. ${waiting} sale(s) waiting.`]
       : status.hasSynced ? ['synced', 'Synced'] : ['waiting', 'Downloading the shop…'];
@@ -71,14 +92,15 @@ async function drawProducts() {
   }));
 }
 
-$('till').textContent = till.code;
-drawCart();
 await db.init();
+await loadTill();
+drawTill();
+drawCart();
 db.onChangeWithCallback({ onChange: () => { void drawProducts(); void draw(); } }, { tables: ['product', 'business', 'tax_rate', 'sale', 'rejected_write', 'ps_crud'], rawTableNames: true, throttleMs: 100 } as any);
 db.registerListener({ statusChanged: () => void draw() });
 await drawProducts();
 await draw();
-void connect();
+if (till && !till.revoked) void connect();
 
 // ask the browser not to evict the database, and say so if it refuses
 if (!(await navigator.storage.persisted()) && !(await navigator.storage.persist())) {
@@ -86,4 +108,4 @@ if (!(await navigator.storage.persisted()) && !(await navigator.storage.persist(
 }
 
 // for the automated tests and the demo only
-Object.assign(window, { counter: { db, till, completeSale, queueLength } });
+Object.assign(window, { counter: { db, completeSale, queueLength } });

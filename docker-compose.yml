@@ -8,7 +8,6 @@ services:
     environment:
       POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:?run pnpm setup first}
       POSTGRES_DB: counter
-      PG_APP_PASSWORD: ${PG_APP_PASSWORD:?run pnpm run setup first}
       PG_REPLICATION_PASSWORD: ${PG_REPLICATION_PASSWORD}
       PG_STORAGE_PASSWORD: ${PG_STORAGE_PASSWORD}
     ports: ["127.0.0.1:55432:5432"]

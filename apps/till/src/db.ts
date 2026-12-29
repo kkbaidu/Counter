@@ -6,24 +6,51 @@ import { schema } from '@counter/sync';
 const API = 'http://127.0.0.1:56061';
 const SYNC = 'http://127.0.0.1:58081';
 
-export type Till = { id: string; code: string };
+export type Till = { id: string; code: string; credential: string; lastReceiptNo: number; revoked: boolean };
 export type CartLine = { product_id: string; name: string; qty: number; unit_price_pesewas: number; tax_class: TaxClass };
 
-// Which till this is. Remembered so a restart with no network still knows.
-const code = new URLSearchParams(location.search).get('till') ?? localStorage.getItem('till') ?? 'MAD-1';
-localStorage.setItem('till', code);
-export const till: Till = { id: `00000000-0000-4000-8000-0000000000a${code.endsWith('2') ? 2 : 1}`, code };
+// Only tells apart two tills tried side by side in one browser. Who the till is comes from enrolment.
+const slot = new URLSearchParams(location.search).get('till') ?? 'till';
+
+/** Null until the till is enrolled. Kept in the till's database, so a restart with no network still knows. */
+export let till: Till | null = null;
 
 export const db = new PowerSyncDatabase({
   schema,
   // named explicitly: 'auto' can fall back to memory, which would lose unsynced sales
-  database: { dbFilename: `counter-${code}.db`, vfs: WASQLiteVFS.OPFSCoopSyncVFS },
+  database: { dbFilename: `counter-${slot}.db`, vfs: WASQLiteVFS.OPFSCoopSyncVFS },
 });
+
+export async function loadTill() {
+  const d = await db.getOptional<{ till_id: string; code: string; credential: string; last_receipt_no: number; revoked: number }>('SELECT * FROM device');
+  till = d && { id: d.till_id, code: d.code, credential: d.credential, lastReceiptNo: d.last_receipt_no, revoked: d.revoked === 1 };
+  return till;
+}
+
+/** Trades the owner's one-time code for this till's own secret. Needs the network. */
+export async function enrol(code: string) {
+  const res = await fetch(`${API}/till/enrol`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }),
+  });
+  const got = await res.json();
+  if (!res.ok) throw new Error(got.error ?? `enrol: ${res.status}`);
+  // unsent sales belong to the till that made them, so another till's code cannot take them over
+  if (till && till.id !== got.tillId && await queueLength()) throw new Error(`Use a code for ${till.code}: it still has sales to send.`);
+  await db.writeTransaction(async tx => {
+    await tx.execute('DELETE FROM device');
+    await tx.execute('INSERT INTO device (id, till_id, code, credential, last_receipt_no, revoked) VALUES (?,?,?,?,?,0)',
+      ['this', got.tillId, got.tillCode, got.credential, got.lastReceiptNo]);
+  });
+}
 
 let token: string | null = null;
 async function getToken() {
   if (!token) {
-    const res = await fetch(`${API}/dev/token?till=${code}`);
+    const res = await fetch(`${API}/till/token`, { method: 'POST', headers: { authorization: `Device ${till!.credential}` } });
+    if (res.status === 401) {
+      await db.execute('UPDATE device SET revoked = 1');
+      await loadTill();
+    }
     if (!res.ok) throw new Error(`token: ${res.status}`);
     token = (await res.json()).token as string;
   }
@@ -65,21 +92,23 @@ export async function shop(from: Reader = db) {
 
 /** Saves the sale on this till in one local transaction. Never waits for the network. */
 export async function completeSale(lines: CartLine[]) {
+  const me = till;
+  if (!me || me.revoked) throw new Error('this till is not enrolled');
   const id = uuidv7();
   return db.writeTransaction(async tx => {
     const counter = await tx.getOptional<{ last_no: number }>("SELECT last_no FROM till_counter WHERE id = 'receipt'");
     const synced = await tx.get<{ n: number | null }>(
-      'SELECT MAX(CAST(substr(receipt_no, ?) AS INTEGER)) AS n FROM sale WHERE till_id = ?', [code.length + 2, till.id]);
-    const next = Math.max(counter?.last_no ?? 0, synced.n ?? 0) + 1;
+      'SELECT MAX(CAST(substr(receipt_no, ?) AS INTEGER)) AS n FROM sale WHERE till_id = ?', [me.code.length + 2, me.id]);
+    const next = Math.max(counter?.last_no ?? 0, synced.n ?? 0, me.lastReceiptNo) + 1;
     // local-only tables are views, which have no upsert
     if (counter) await tx.execute("UPDATE till_counter SET last_no = ? WHERE id = 'receipt'", [next]);
     else await tx.execute("INSERT INTO till_counter (id, last_no) VALUES ('receipt', ?)", [next]);
-    const receipt = receiptNo(code, next);
+    const receipt = receiptNo(me.code, next);
     const settings = await shop(tx);
     if (!settings) throw new Error('this till has not downloaded the shop yet');
     const now = new Date().toISOString();
     const { sale, lines: figures } = recordSale({ ...settings, lines, date: now.slice(0, 10) });
-    await insert(tx, 'sale', { id, till_id: till.id, receipt_no: receipt, device_time: now, ...sale });
+    await insert(tx, 'sale', { id, till_id: me.id, receipt_no: receipt, device_time: now, ...sale });
     for (const [i, l] of figures.entries()) {
       await insert(tx, 'sale_line', { id: uuidv7(), sale_id: id, product_id: lines[i]!.product_id, name: lines[i]!.name, ...l });
     }

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { PRODUCT, expect, expectExactly, numbers, saleOps, test } from './harness.ts';
+import { PRODUCT, expect, expectExactly, numbers, saleOps, test, tillLogin } from './harness.ts';
 
 test('sales made offline arrive exactly once after reconnecting', async ({ net, sql, device }) => {
   const till = await device().enrol();
@@ -91,7 +91,7 @@ test('browser killed after the server saved the sale but before the till heard',
 });
 
 test('the same upload sent 20 times at once is applied once', async ({ net, sql, request }) => {
-  const { token, tillId } = await (await request.get('http://127.0.0.1:56061/dev/token?till=MAD-1')).json();
+  const { token, tillId } = await tillLogin(request, sql, 'MAD-1');
   const ops = saleOps(tillId);
   const id = ops[0]!.id;
   const post = (body: unknown) => request.post('http://127.0.0.1:56061/upload', { headers: { authorization: `Bearer ${token}` }, data: body as any }).then(r => r.json());

@@ -8,7 +8,7 @@ export async function startServers({ quiet = true } = {}) {
     run('apps/api', ['--env-file=../../.env', 'src/server.ts']),
     run('apps/till', ['node_modules/vite/bin/vite.js', 'preview']),
   ];
-  for (const url of ['http://127.0.0.1:56060/dev/token?till=MAD-1', 'http://127.0.0.1:5180/']) {
+  for (const url of ['http://127.0.0.1:56060/api/auth/ok', 'http://127.0.0.1:5180/']) {
     for (let i = 0; ; i++) {
       if (children.some(c => c.exitCode !== null)) throw new Error('a server stopped while starting: is the port in use?');
       if ((await fetch(url).catch(() => null))?.ok) break;

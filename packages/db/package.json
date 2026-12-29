@@ -13,5 +13,8 @@
  "scripts": {
   "generate": "drizzle-kit generate",
   "migrate": "node --env-file=../../.env src/migrate.ts"
+ },
+ "exports": {
+  "./schema": "./src/schema.ts"
  }
 }

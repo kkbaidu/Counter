@@ -37,6 +37,5 @@ not stopped. **Nothing shows the flags yet.** The manager screen must.
 
 - The sale's date comes from the till's clock, and it decides the tax rate.
 - A discount is checked for arithmetic, not for who allowed it. Approval comes with staff sign-in.
-- `/dev/token` still stands in for sign-in and till enrolment, and hands a token for any business to anyone on this
-  machine. It must be gone before anything is deployed.
+- Sign-in and till enrolment were added after this: ADR 0004.
 - The database is a new Docker project (`counter`). The spike's old volume (`counter-spike_pgdata`) is left as it was.

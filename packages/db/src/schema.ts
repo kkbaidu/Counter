@@ -2,6 +2,9 @@
 // Row-level security, grants and triggers are hand-written SQL in ../migrations.
 import { sql } from 'drizzle-orm';
 import { bigint, boolean, check, date, foreignKey, integer, jsonb, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import { user } from './auth-schema.ts';
+
+export * from './auth-schema.ts';
 
 const id = () => uuid('id').primaryKey().defaultRandom();
 const money = (name: string) => bigint(name, { mode: 'number' }).notNull();
@@ -108,3 +111,30 @@ export const rejectedWrite = pgTable('rejected_write', {
   unique().on(t.businessId, t.saleId, t.payloadHash),
   foreignKey({ columns: [t.businessId, t.tillId], foreignColumns: [till.businessId, till.id] }),
 ]);
+
+export const membership = pgTable('membership', {
+  id: id(), businessId: businessId(),
+  userId: text('user_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
+  role: text('role').notNull(),
+}, t => [
+  unique().on(t.businessId, t.userId),
+  check('membership_role', sql`role IN ('owner', 'manager', 'cashier', 'stock_keeper')`),
+]);
+
+// What an enrolled till proves itself with. Only a hash of its secret is kept.
+export const tillCredential = pgTable('till_credential', {
+  tillId: uuid('till_id').primaryKey(), businessId: businessId(),
+  secretHash: text('secret_hash').notNull(), generation: integer('generation').notNull().default(1),
+  enrolledAt: at('enrolled_at').defaultNow(), revokedAt: timestamp('revoked_at', { withTimezone: true }),
+}, t => [foreignKey({ columns: [t.businessId, t.tillId], foreignColumns: [till.businessId, till.id] })]);
+
+export const enrolmentCode = pgTable('enrolment_code', {
+  codeHash: text('code_hash').primaryKey(), businessId: businessId(), tillId: uuid('till_id').notNull(),
+  expiresAt: at('expires_at'), usedAt: timestamp('used_at', { withTimezone: true }),
+}, t => [foreignKey({ columns: [t.businessId, t.tillId], foreignColumns: [till.businessId, till.id] })]);
+
+// Who did what. Append-only.
+export const auditEvent = pgTable('audit_event', {
+  id: id(), businessId: businessId(), userId: text('user_id'), tillId: uuid('till_id'),
+  action: text('action').notNull(), at: at('at').defaultNow(),
+});

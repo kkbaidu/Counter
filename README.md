@@ -6,7 +6,8 @@ So far this repository holds:
 
 - the offline sync spike ([ADR 0001](docs/adr/0001-offline-sync-powersync.md));
 - the money and tax rules in `packages/domain` ([ADR 0002](docs/adr/0002-tax-rounding.md));
-- the database with row-level security, and the server's check of each sale ([ADR 0003](docs/adr/0003-database-and-sale-checks.md)).
+- the database with row-level security, and the server's check of each sale ([ADR 0003](docs/adr/0003-database-and-sale-checks.md));
+- owner sign-in with a second factor, and till enrolment ([ADR 0004](docs/adr/0004-sign-in-and-till-enrolment.md)).
 
 The till here is a plain test harness, not the approved design.
 
@@ -27,7 +28,7 @@ pnpm stack:up
 pnpm demo
 ```
 
-Open the two till links it prints (Chrome or Edge). In the terminal: `c` cuts or restores the internet,
+Open the two till links it prints (Chrome or Edge) and type the code shown beside each. A till asks only once. In the terminal: `c` cuts or restores the internet,
 `l` loses the reply to the next upload, `s` shows what the server has, `q` quits.
 
 Try this:

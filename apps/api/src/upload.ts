@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
 import { saleProblem, type LineRecord, type SaleRecord, type TaxRate } from '@counter/domain';
+import { asBusiness } from './database.ts';
 
 export type Op = { op: string; table: string; id: string; data?: Record<string, any> };
 export type Who = { businessId: string; tillId: string; tillCode: string };
@@ -16,23 +17,6 @@ const LINE = ['line_no', 'tax_class', 'qty', 'unit_price_pesewas', 'line_discoun
 
 type Sale = SaleRecord & { id: string; receipt_no: string; device_time: string };
 type Line = LineRecord & { id: string; product_id: string; name: string };
-
-/** Runs `work` in one transaction that can see only this business's rows. */
-export async function asBusiness<T>(pool: pg.Pool, businessId: string, work: (db: pg.PoolClient) => Promise<T>) {
-  const db = await pool.connect();
-  try {
-    await db.query('BEGIN');
-    await db.query("SELECT set_config('app.business_id', $1, true)", [businessId]);
-    const result = await work(db);
-    await db.query('COMMIT');
-    return result;
-  } catch (e) {
-    await db.query('ROLLBACK');
-    throw e;
-  } finally {
-    db.release();
-  }
-}
 
 export async function applyTransaction(pool: pg.Pool, who: Who, ops: Op[]): Promise<Result> {
   const sales = ops.filter(o => o.table === 'sale');

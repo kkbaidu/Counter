@@ -8,6 +8,8 @@ const secret = () => randomBytes(24).toString('hex');
 const wanted = {
   PG_ADMIN_PASSWORD: secret,
   PG_APP_PASSWORD: secret,
+  PG_AUTH_PASSWORD: secret,
+  BETTER_AUTH_SECRET: secret,
   PG_REPLICATION_PASSWORD: secret,
   PG_STORAGE_PASSWORD: secret,
   PS_JWT_K: () => randomBytes(32).toString('base64url'),

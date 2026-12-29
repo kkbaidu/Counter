@@ -1,11 +1,13 @@
 // One business must never read or change another's data (plan, sections 11 and 16).
 import pg from 'pg';
 import { uuidv7 } from 'uuidv7';
-import { PRODUCT, SHOP, expect, saleOps, test as base } from './harness.ts';
+import { hash, newCode, plain } from '../apps/api/src/secrets.ts';
+import { API, PRODUCT, SHOP, expect, saleOps, test as base, tillLogin } from './harness.ts';
 
 const OTHER = { business: uuidv7(), branch: uuidv7(), till: uuidv7(), product: uuidv7() };
 // every table that belongs to a business
-const TENANT = ['branch', 'till', 'product', 'sale', 'sale_line', 'sale_flag', 'stock_movement', 'rejected_write'];
+const TENANT = ['branch', 'till', 'product', 'sale', 'sale_line', 'sale_flag', 'stock_movement', 'rejected_write',
+  'membership', 'till_credential', 'enrolment_code', 'audit_event'];
 
 const test = base.extend<{ app: pg.Client }>({
   app: async ({ sql, request }, use) => {
@@ -14,7 +16,7 @@ const test = base.extend<{ app: pg.Client }>({
     await sql.query('INSERT INTO till (id, business_id, branch_id, code) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING', [OTHER.till, OTHER.business, OTHER.branch, 'KUM-1']);
     await sql.query('INSERT INTO product (id, business_id, name, price_pesewas) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING', [OTHER.product, OTHER.business, 'Their soap', 900]);
     // one real sale in the sample shop, so there is something to hide
-    const { token, tillId } = await (await request.get('http://127.0.0.1:56060/dev/token?till=MAD-1')).json();
+    const { token, tillId } = await tillLogin(request, sql, 'MAD-1');
     const sent = await request.post('http://127.0.0.1:56060/upload', { headers: { authorization: `Bearer ${token}` }, data: { ops: saleOps(tillId) } });
     expect((await sent.json()).status).toBe('applied');
     const app = new pg.Client({ host: '127.0.0.1', port: 55432, database: 'counter', user: 'counter_app', password: process.env.PG_APP_PASSWORD });
@@ -66,7 +68,11 @@ test('the app cannot edit or delete what was recorded', async ({ app }) => {
 });
 
 test('a till of one business cannot sell another business\'s product', async ({ app, sql, request }) => {
-  const { token, tillId } = await (await request.get(`http://127.0.0.1:56060/dev/token?till=KUM-1&business=${OTHER.business}`)).json();
+  const code = newCode();
+  await sql.query("INSERT INTO enrolment_code (code_hash, business_id, till_id, expires_at) VALUES ($1,$2,$3, now() + interval '5 minutes')",
+    [hash(plain(code)), OTHER.business, OTHER.till]);
+  const { credential, tillId } = await (await request.post(`${API}/till/enrol`, { data: { code } })).json();
+  const { token } = await (await request.post(`${API}/till/token`, { headers: { authorization: `Device ${credential}` } })).json();
   const ops = saleOps(tillId, { receipt_no: 'KUM-1-000001' });
   const sent = await request.post('http://127.0.0.1:56060/upload', { headers: { authorization: `Bearer ${token}` }, data: { ops } });
   expect(await sent.json()).toMatchObject({ status: 'rejected', reason: 'unknown product' });

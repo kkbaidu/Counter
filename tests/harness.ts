@@ -1,5 +1,6 @@
 import { test as base, chromium, expect, type BrowserContext, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
+import { createHmac, randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +9,9 @@ import { uuidv7 } from 'uuidv7';
 import { GHANA_RATES, recordSale, type PriceLine } from '../packages/domain/src/index.ts';
 import { startNetwork } from '../scripts/net.mjs';
 import { startServers } from '../scripts/servers.mjs';
+import { createOwner } from '../apps/api/src/owner.ts';
+import { hash, newCode, plain } from '../apps/api/src/secrets.ts';
+import type { APIRequestContext } from '@playwright/test';
 
 process.loadEnvFile(new URL('../.env', import.meta.url));
 export const APP = 'http://localhost:5190';
@@ -26,6 +30,41 @@ export function saleOps(tillId: string, head: Record<string, unknown> = {},
   ];
 }
 
+export const API = 'http://127.0.0.1:56060';
+export const tillId = (code: string) => `00000000-0000-4000-8000-0000000000a${code.endsWith('2') ? 2 : 1}`;
+
+/** An enrolment code, put straight into the database as the owner's request would. */
+export async function enrolmentCode(sql: pg.Client, till: string, minutes = 10) {
+  const code = newCode();
+  await sql.query(`INSERT INTO enrolment_code (code_hash, business_id, till_id, expires_at)
+    VALUES ($1,$2,$3, now() + make_interval(mins => $4))`, [hash(plain(code)), SHOP, tillId(till), minutes]);
+  return code;
+}
+
+/** Enrols a till without a browser and returns what it would hold. */
+export async function tillLogin(request: APIRequestContext, sql: pg.Client, till: string) {
+  const enrolled = await (await request.post(`${API}/till/enrol`, { data: { code: await enrolmentCode(sql, till) } })).json();
+  const { token } = await (await request.post(`${API}/till/token`, { headers: { authorization: `Device ${enrolled.credential}` } })).json();
+  return { ...enrolled, token } as { token: string; tillId: string; credential: string };
+}
+
+/** A test account with a password nobody keeps. */
+export async function makeOwner(business: string, role = 'owner') {
+  const account = { email: `${randomBytes(8).toString('hex')}@example.test`, password: randomBytes(18).toString('base64url') };
+  await createOwner({ ...account, name: 'Test', businessId: business, role });
+  return account;
+}
+
+/** The six digits an authenticator app would show for this secret. */
+export function totp(secret: string) {
+  const bits = [...secret.replace(/=+$/, '')].map(c => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('');
+  const key = Buffer.from(bits.match(/.{8}/g)!.map(b => parseInt(b, 2)));
+  const step = Buffer.alloc(8);
+  step.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
+  const mac = createHmac('sha1', key).update(step).digest();
+  return String((mac.readUInt32BE(mac[mac.length - 1]! & 15) & 0x7fffffff) % 1_000_000).padStart(6, '0');
+}
+
 type Net = Awaited<ReturnType<typeof startNetwork>>;
 
 /** One physical till: its own browser profile on disk, which survives closing and killing the browser. */
@@ -35,7 +74,8 @@ export class Device {
   dir = mkdtempSync(join(tmpdir(), 'counter-till-'));
   code: string;
   errors: string[] = [];
-  constructor(code: string) { this.code = code; }
+  sql: pg.Client;
+  constructor(code: string, sql: pg.Client) { this.code = code; this.sql = sql; }
 
   async open() {
     this.context = await chromium.launchPersistentContext(this.dir);
@@ -50,14 +90,19 @@ export class Device {
     await page.waitForFunction(() => 'counter' in window);
     return page;
   }
-  /** First start, with internet: install the app and download the catalogue. */
-  async enrol() {
+  async giveCode(code: string) {
+    await this.page.getByLabel('Enrolment code').fill(code);
+    await this.page.getByRole('button', { name: 'Enrol this till' }).click();
+  }
+  /** First start, with internet: install the app, enrol and download the catalogue. */
+  async enrol(expectEmpty = true) {
     await this.open();
+    await this.giveCode(await enrolmentCode(this.sql, this.code));
     await expect(this.page.locator('#sync')).toHaveText('Synced');
     await expect(this.page.locator('#products button')).toHaveCount(6);
     await this.page.evaluate(() => navigator.serviceWorker.ready);
     // the previous test's sales are cleared on the server; wait until that has reached this new till
-    await expect.poll(() => this.receipts()).toEqual([]);
+    if (expectEmpty) await expect.poll(() => this.receipts()).toEqual([]);
     return this;
   }
   async close() { await this.context.close(); }
@@ -101,14 +146,14 @@ export const test = base.extend<{ net: Net; sql: pg.Client; device: (code?: stri
     // Test reset only. DELETE, because a TRUNCATE did not reach tills through PowerSync.
     // 'replica' switches off the append-only triggers for this one session.
     await db.query(`SET session_replication_role = replica;
-      DELETE FROM sale_flag; DELETE FROM stock_movement; DELETE FROM sale_line; DELETE FROM sale; DELETE FROM rejected_write;
+      DELETE FROM audit_event; DELETE FROM enrolment_code; DELETE FROM till_credential; DELETE FROM sale_flag; DELETE FROM stock_movement; DELETE FROM sale_line; DELETE FROM sale; DELETE FROM rejected_write;
       SET session_replication_role = origin`);
     await use(db);
     await db.end().catch(() => {});
   },
-  device: async ({}, use) => {
+  device: async ({ sql }, use) => {
     const made: Device[] = [];
-    await use((code = 'MAD-1') => { const d = new Device(code); made.push(d); return d; });
+    await use((code = 'MAD-1') => { const d = new Device(code, sql); made.push(d); return d; });
     for (const d of made) await d.dispose();
     expect(made.flatMap(d => d.errors), 'errors shown by the till').toEqual([]);
   },

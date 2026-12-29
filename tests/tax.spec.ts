@@ -1,9 +1,10 @@
 // The server checks a till's figures with the same rules as the till (plan, section 5).
 import type { APIRequestContext } from '@playwright/test';
-import { PRODUCT, expect, saleOps, test } from './harness.ts';
+import type { Client } from 'pg';
+import { PRODUCT, expect, saleOps, test, tillLogin } from './harness.ts';
 
-async function send(request: APIRequestContext, make: (tillId: string) => ReturnType<typeof saleOps>) {
-  const { token, tillId } = await (await request.get('http://127.0.0.1:56060/dev/token?till=MAD-1')).json();
+async function send(request: APIRequestContext, sql: Client, make: (tillId: string) => ReturnType<typeof saleOps>) {
+  const { token, tillId } = await tillLogin(request, sql, 'MAD-1');
   const ops = make(tillId);
   const post = () => request.post('http://127.0.0.1:56060/upload', { headers: { authorization: `Bearer ${token}` }, data: { ops } }).then(r => r.json());
   return { result: await post(), again: post };
@@ -24,7 +25,7 @@ test('a till records the tax on a sale made offline, and the server keeps it', a
 });
 
 test('figures that do not add up are refused', async ({ sql, request }) => {
-  const { result } = await send(request, till => {
+  const { result } = await send(request, sql, till => {
     const ops = saleOps(till);
     Object.assign(ops[0]!.data, { vat_pesewas: 0, base_pesewas: 3000 });
     return ops;
@@ -35,14 +36,14 @@ test('figures that do not add up are refused', async ({ sql, request }) => {
 });
 
 test('a sale at an old price is kept, and flagged once', async ({ sql, request }) => {
-  const { result, again } = await send(request, till => saleOps(till, {}, [{ product_id: PRODUCT(3), qty: 2, unit_price_pesewas: 1400, tax_class: 'standard' }]));
+  const { result, again } = await send(request, sql, till => saleOps(till, {}, [{ product_id: PRODUCT(3), qty: 2, unit_price_pesewas: 1400, tax_class: 'standard' }]));
   expect(result.status).toBe('applied');
   expect((await again()).status).toBe('duplicate');
   expect((await sql.query('SELECT reason FROM sale_flag')).rows).toEqual([{ reason: 'line 1: price differs from the catalogue' }]);
 });
 
 test('a sale marked exempt when the product is not is kept, and flagged', async ({ sql, request }) => {
-  const { result } = await send(request, till => saleOps(till, {}, [{ product_id: PRODUCT(3), qty: 1, unit_price_pesewas: 1500, tax_class: 'exempt' }]));
+  const { result } = await send(request, sql, till => saleOps(till, {}, [{ product_id: PRODUCT(3), qty: 1, unit_price_pesewas: 1500, tax_class: 'exempt' }]));
   expect(result.status).toBe('applied');
   expect((await sql.query('SELECT reason FROM sale_flag')).rows).toEqual([{ reason: 'line 1: tax class differs from the catalogue' }]);
 });
@@ -50,7 +51,7 @@ test('a sale marked exempt when the product is not is kept, and flagged', async 
 test('a till that had not yet heard of a new rate is not refused, but is flagged', async ({ sql, request }) => {
   await sql.query("INSERT INTO tax_rate (id, tax_class, code, bps, starts_on) VALUES (gen_random_uuid(), 'standard', 'VAT', 1750, '2026-02-01')");
   try {
-    const { result } = await send(request, till => saleOps(till));
+    const { result } = await send(request, sql, till => saleOps(till));
     expect(result.status).toBe('applied');
     expect((await sql.query('SELECT reason FROM sale_flag')).rows).toEqual([{ reason: 'taxed at an earlier rate' }]);
   } finally {
