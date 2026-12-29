@@ -1,0 +1,59 @@
+/* Owner screens. Everything else comes from app.css. */
+.door{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);min-height:100dvh;gap:16px;padding:16px}
+.door .shot{border-radius:32px;background:linear-gradient(to top,rgb(10 20 15/.72),transparent 55%),var(--soft) url('https://images.unsplash.com/photo-1582284540020-8acbe03f4924?w=1000&h=1300&fit=crop&auto=format&q=70') center/cover;display:flex;align-items:flex-end;padding:32px;color:#fff}
+.door .shot p{font-size:1.75rem;font-weight:800;letter-spacing:-.03em;line-height:1.2;max-width:14ch}
+.door .side-form{display:grid;place-items:center;padding:24px 8px;min-width:0}
+.form{width:min(400px,100%);display:grid;gap:16px}
+.form .logo{margin:0}
+.form input{background:var(--card);box-shadow:var(--shadow)}
+.form .key,.form .codes li,.form .wide-btn{background:var(--card);box-shadow:var(--shadow)}
+.form .primary,.wide-btn{min-height:56px;width:100%;font-size:1.0625rem}
+.form .plain{background:none;color:var(--accent);justify-self:center}
+:root[data-theme=dark] .form .plain{color:var(--ink)}
+.secret{position:relative}
+.secret input{padding-right:58px}
+.secret button{position:absolute;right:4px;top:3px;background:none}
+.digits{font-size:2rem;font-weight:800;text-align:center;letter-spacing:.35em;min-height:68px;padding-left:.35em}
+.qr{width:200px;height:200px;padding:14px;border-radius:24px;background:#fff;justify-self:center;box-shadow:var(--shadow)}
+.key{background:var(--soft);border-radius:16px;padding:10px 14px;font-weight:800;letter-spacing:.08em;text-align:center;overflow-wrap:anywhere}
+.codes{display:grid;grid-template-columns:1fr 1fr;gap:8px;list-style:none}
+.codes li{background:var(--soft);border-radius:14px;padding:10px;text-align:center;font-weight:800;letter-spacing:.05em}
+
+.tills{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:18px}
+.till{display:grid;gap:12px;align-content:start}
+.till .head{display:flex;gap:14px;align-items:center}
+.till .head>.ib{font-size:30px;width:56px;height:56px;border-radius:18px;display:grid;place-items:center;background:var(--tint);color:var(--accent);flex:none}
+:root[data-theme=dark] .till .head>.ib,:root[data-theme=dark] .chip{color:var(--ink)}
+.till .head div{min-width:0}
+.till.off .head>.ib,.till.new .head>.ib{background:var(--soft);color:var(--muted)}
+.chip.off{background:var(--warn-bg);color:var(--warn)}
+.chip.new{background:var(--soft);color:var(--muted)}
+.till dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px}
+.till dt{color:var(--muted)}.till dd{text-align:right;font-weight:700;white-space:nowrap}
+.till .row button{white-space:nowrap}
+.flag{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:0}
+.flag span{margin-right:auto}
+.head-row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.head-row button{display:flex;align-items:center;gap:8px}
+.bigcode{font-size:2.5rem;font-weight:800;letter-spacing:.06em;text-align:center;background:var(--tint);border-radius:22px;padding:18px 8px;white-space:nowrap}
+.steps{padding-left:20px;display:grid;gap:6px}
+.danger{background:var(--bad);color:#fff}
+:root[data-theme=dark] .danger{color:#2b0b0e}
+
+@media (max-width:760px){
+  .door{grid-template-columns:minmax(0,1fr);grid-template-rows:150px 1fr;padding:12px}
+  .door .shot{padding:18px;border-radius:24px}
+  .door .shot p{font-size:1.25rem;max-width:none}
+  .door .side-form{place-items:start center;padding:8px 4px 24px}
+  .tills{grid-template-columns:minmax(0,1fr);gap:14px}
+  .bigcode{font-size:2rem}
+}
+
+body{font-family:"Plus Jakarta Sans Variable",system-ui,sans-serif}
+.loading{display:grid;place-items:center;min-height:100dvh;color:var(--muted)}
+/* forms here use .stack inside .form */
+.form form.stack{gap:16px}
+.form .secret input{padding-right:58px}
+.form .secret .round{background:none;box-shadow:none}
+.form .qr{display:block}
+.form div.f{display:grid;gap:8px}

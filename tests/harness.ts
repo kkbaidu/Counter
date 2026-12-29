@@ -147,6 +147,7 @@ export const test = base.extend<{ net: Net; sql: pg.Client; device: (code?: stri
     // 'replica' switches off the append-only triggers for this one session.
     await db.query(`SET session_replication_role = replica;
       DELETE FROM audit_event; DELETE FROM enrolment_code; DELETE FROM till_credential; DELETE FROM sale_flag; DELETE FROM stock_movement; DELETE FROM sale_line; DELETE FROM sale; DELETE FROM rejected_write;
+      DELETE FROM till WHERE business_id = '${SHOP}' AND id NOT IN ('${tillId('MAD-1')}', '${tillId('MAD-2')}');
       SET session_replication_role = origin`);
     await use(db);
     await db.end().catch(() => {});

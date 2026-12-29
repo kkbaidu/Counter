@@ -31,12 +31,13 @@ export const taxRate = pgTable('tax_rate', {
 
 // The (business_id, id) keys let other tables refer to a row only within the same business.
 export const branch = pgTable('branch', {
-  id: id(), businessId: businessId(), code: text('code').notNull(),
+  id: id(), businessId: businessId(), code: text('code').notNull(), name: text('name').notNull().default(''),
 }, t => [unique().on(t.businessId, t.code), unique().on(t.businessId, t.id)]);
 
 export const till = pgTable('till', {
   id: id(), businessId: businessId(), branchId: uuid('branch_id').notNull(),
   code: text('code').notNull(), // branch-till, e.g. MAD-1
+  name: text('name').notNull().default(''),
 }, t => [
   unique().on(t.businessId, t.code), unique().on(t.businessId, t.id),
   foreignKey({ columns: [t.businessId, t.branchId], foreignColumns: [branch.businessId, branch.id] }),

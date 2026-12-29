@@ -7,7 +7,8 @@ So far this repository holds:
 - the offline sync spike ([ADR 0001](docs/adr/0001-offline-sync-powersync.md));
 - the money and tax rules in `packages/domain` ([ADR 0002](docs/adr/0002-tax-rounding.md));
 - the database with row-level security, and the server's check of each sale ([ADR 0003](docs/adr/0003-database-and-sale-checks.md));
-- owner sign-in with a second factor, and till enrolment ([ADR 0004](docs/adr/0004-sign-in-and-till-enrolment.md)).
+- owner sign-in with a second factor, and till enrolment ([ADR 0004](docs/adr/0004-sign-in-and-till-enrolment.md));
+- the owner's screens: sign-in, authenticator setup, tills and sales to check.
 
 The till here is a plain test harness, not the approved design.
 
@@ -40,6 +41,16 @@ Try this:
 
 Use `localhost:5190` as printed. That address goes through the switchable "internet".
 
+## Owner screens
+
+Create an owner once, with the business id of the sample shop (`00000000-0000-4000-8000-000000000001`):
+
+```bash
+pnpm owner:create
+```
+
+Then, with `pnpm demo` running, open `http://localhost:5190/office.html` (use `localhost`, not `127.0.0.1`). The first sign-in sets up your authenticator app.
+
 ## Test
 
 ```bash
@@ -49,4 +60,4 @@ pnpm test
 `pnpm stack:up` also applies database migrations; after changing `packages/db/src/schema.ts`, run `pnpm db:generate`.
 
 Uses the Chromium that Playwright manages (`pnpm exec playwright install chromium` on a new machine).
-It deletes the sales in the local test database. `pnpm stack:reset` removes the database entirely.
+It deletes the sales and any added tills in the local test database. `pnpm stack:reset` removes the database entirely.

@@ -25,6 +25,8 @@ console.log(`
 
   A till asks for its code the first time only.
 
+  Owner screens:  http://localhost:5190/office.html
+
   c = cut or restore the internet     l = lose the reply to the next upload
   s = what the server has             q = quit
 `);

@@ -38,3 +38,11 @@ Date: 29 December 2026. Status: proposed, waiting for the owner.
 **Cashier PINs.** The plan wants cashiers to switch with a PIN, and the till must work offline, so PIN hashes have to
 be on the device, where a short PIN can be guessed by trying them all. That needs its own decision, and the screen
 needs an approved mock-up.
+
+## Owner screens (added later)
+
+- A second page of the web app (`apps/till/office.html`, React). The till's offline cache leaves it out: it needs the internet.
+- It calls the API on its own address (the web server passes `/api` and `/owner` on), so the session cookie is same-origin and no cross-origin access is opened. The page's local addresses are listed as trusted origins. A deployment needs its own address added there and the same pass-through.
+- New routes, all for a signed-in owner of the business named: list tills, list flagged sales, add a till. `/owner/me` says who is signed in.
+- An owner can add a till (the server gives it the branch's next code) but cannot rename or remove one, and cannot add a branch.
+- No "trust this device" and no password reset yet.

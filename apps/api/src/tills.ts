@@ -1,5 +1,5 @@
 // Enrolling tills, turning them off, and the short token an enrolled till works with.
-import { Hono } from 'hono';
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { jwtVerify, SignJWT } from 'jose';
 import type pg from 'pg';
 import { asBusiness, env } from './database.ts';
@@ -18,30 +18,89 @@ const audit = (db: pg.PoolClient, businessId: string, action: string, tillId: st
   db.query('INSERT INTO audit_event (business_id, user_id, till_id, action) VALUES ($1,$2,$3,$4)', [businessId, userId, tillId, action]);
 
 export function ownerRoutes(pools: Pools, auth: ReturnType<typeof makeAuth>) {
-  const routes = new Hono<{ Variables: { businessId: string; userId: string; tillId: string } }>();
+  const routes = new Hono<{ Variables: { businessId: string; userId: string } }>();
+  const session = (c: Context) => auth.api.getSession({ headers: c.req.raw.headers });
 
-  routes.use('/tills/:tillId/*', async (c, next) => {
+  // who is signed in, and which businesses they own
+  routes.get('/me', async c => {
+    const found = await session(c);
+    if (!found) return c.json({ error: 'not signed in' }, 401);
+    const owned = found.user.twoFactorEnabled
+      ? (await pools.auth.query("SELECT business_id FROM membership WHERE user_id = $1 AND role = 'owner' ORDER BY business_id", [found.user.id])).rows
+      : [];
+    const businesses = await Promise.all(owned.map(async r => (await asBusiness(pools.app, r.business_id,
+      db => db.query('SELECT id, name FROM business WHERE id = $1', [r.business_id]))).rows[0]));
+    return c.json({ name: found.user.name, twoFactor: !!found.user.twoFactorEnabled, businesses });
+  });
+
+  /** Everything below is for an owner of the business named, signed in with a second factor. */
+  const ownerOnly: MiddlewareHandler<{ Variables: { businessId: string; userId: string } }> = async (c, next) => {
     // a form on another site cannot send JSON without the browser asking first
-    if (!c.req.header('content-type')?.startsWith('application/json')) return c.json({ error: 'send JSON' }, 415);
-    const found = await auth.api.getSession({ headers: c.req.raw.headers });
+    if (c.req.method !== 'GET' && !c.req.header('content-type')?.startsWith('application/json')) return c.json({ error: 'send JSON' }, 415);
+    const found = await session(c);
     if (!found) return c.json({ error: 'not signed in' }, 401);
     // once it is on, Better Auth gives no session without it
     if (!found.user.twoFactorEnabled) return c.json({ error: 'set up your authenticator app first' }, 403);
-    const { businessId } = await c.req.json().catch(() => ({})) as { businessId?: string };
-    const tillId = c.req.param('tillId');
-    if (!UUID.test(businessId ?? '') || !UUID.test(tillId)) return c.json({ error: 'bad request' }, 400);
+    const businessId = c.req.method === 'GET' ? c.req.query('businessId')
+      : (await c.req.json().catch(() => ({})) as { businessId?: string }).businessId;
+    if (!UUID.test(businessId ?? '')) return c.json({ error: 'bad request' }, 400);
     const role = await pools.auth.query("SELECT 1 FROM membership WHERE user_id = $1 AND business_id = $2 AND role = 'owner'", [found.user.id, businessId]);
     if (!role.rowCount) return c.json({ error: 'only an owner of this business can do that' }, 403);
-    const till = await asBusiness(pools.app, businessId!, db => db.query('SELECT 1 FROM till WHERE id = $1', [tillId]));
-    if (!till.rowCount) return c.json({ error: 'no such till' }, 404);
     c.set('businessId', businessId!);
     c.set('userId', found.user.id);
-    c.set('tillId', tillId);
     await next();
+  };
+
+  routes.get('/tills', ownerOnly, async c => c.json(await asBusiness(pools.app, c.var.businessId, async db => ({
+    tills: (await db.query(
+      `SELECT t.id, t.code, t.name, b.name AS "branchName", k.enrolled_at AS "enrolledAt",
+         CASE WHEN k.till_id IS NULL THEN 'new' WHEN k.revoked_at IS NULL THEN 'on' ELSE 'off' END AS status,
+         (SELECT max(received_at) FROM sale WHERE till_id = t.id) AS "lastSaleAt",
+         (SELECT count(DISTINCT f.sale_id)::int FROM sale_flag f JOIN sale s ON s.id = f.sale_id WHERE s.till_id = t.id) AS flagged
+       FROM till t JOIN branch b ON b.id = t.branch_id LEFT JOIN till_credential k ON k.till_id = t.id
+       ORDER BY b.name, t.code`)).rows,
+    branches: (await db.query('SELECT id, name, code FROM branch ORDER BY name')).rows,
+  }))));
+
+  routes.get('/flags', ownerOnly, async c => c.json((await asBusiness(pools.app, c.var.businessId, db => db.query(
+    `SELECT f.id, s.receipt_no AS "receiptNo", f.reason, l.name AS item, l.unit_price_pesewas::int AS "soldPesewas",
+       p.price_pesewas::int AS "pricePesewas", l.tax_class AS "soldClass", p.tax_class AS "itsClass"
+     FROM sale_flag f JOIN sale s ON s.id = f.sale_id
+     LEFT JOIN sale_line l ON l.sale_id = s.id AND l.line_no = substring(f.reason FROM '^line ([0-9]+):')::int
+     LEFT JOIN product p ON p.id = l.product_id
+     ORDER BY f.created_at DESC, s.receipt_no LIMIT 100`))).rows));
+
+  routes.post('/tills', ownerOnly, async c => {
+    const { businessId, userId } = c.var;
+    const { branchId, name } = await c.req.json() as { branchId?: string; name?: unknown };
+    if (!UUID.test(branchId ?? '') || typeof name !== 'string' || name.length > 40) return c.json({ error: 'bad request' }, 400);
+    const made = await asBusiness(pools.app, businessId, async db => {
+      // one at a time per branch, so two new tills do not get the same code
+      await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [branchId]);
+      const branch = (await db.query('SELECT code FROM branch WHERE id = $1', [branchId])).rows[0];
+      if (!branch) return null;
+      const n = (await db.query(
+        `SELECT coalesce(max(substring(code FROM '-([0-9]+)$')::int), 0) + 1 AS n FROM till WHERE branch_id = $1`, [branchId])).rows[0].n;
+      const till = (await db.query(
+        'INSERT INTO till (id, business_id, branch_id, code, name) VALUES (gen_random_uuid(),$1,$2,$3,$4) RETURNING id, code',
+        [businessId, branchId, `${branch.code}-${n}`, name.trim() || `Till ${n}`])).rows[0];
+      await audit(db, businessId, 'till added', till.id, userId);
+      return till;
+    });
+    return made ? c.json(made) : c.json({ error: 'no such branch' }, 404);
   });
 
-  routes.post('/tills/:tillId/enrolment-code', async c => {
-    const { businessId, userId, tillId } = c.var;
+  /** For routes about one till: it must be this business's. */
+  const oneTill: MiddlewareHandler<{ Variables: { businessId: string; userId: string } }> = async (c, next) => {
+    const tillId = c.req.param('tillId') ?? '';
+    const till = UUID.test(tillId) && (await asBusiness(pools.app, c.var.businessId, db => db.query('SELECT 1 FROM till WHERE id = $1', [tillId]))).rowCount;
+    if (!till) return c.json({ error: 'no such till' }, 404);
+    await next();
+  };
+
+  routes.post('/tills/:tillId/enrolment-code', ownerOnly, oneTill, async c => {
+    const { businessId, userId } = c.var;
+    const tillId = c.req.param('tillId');
     const code = newCode();
     const made = await asBusiness(pools.app, businessId, async db => {
       const r = await db.query(
@@ -54,8 +113,9 @@ export function ownerRoutes(pools: Pools, auth: ReturnType<typeof makeAuth>) {
     return c.json({ code, expiresAt: made.expires_at });
   });
 
-  routes.post('/tills/:tillId/revoke', async c => {
-    const { businessId, userId, tillId } = c.var;
+  routes.post('/tills/:tillId/revoke', ownerOnly, oneTill, async c => {
+    const { businessId, userId } = c.var;
+    const tillId = c.req.param('tillId');
     await asBusiness(pools.app, businessId, async db => {
       await db.query('UPDATE till_credential SET revoked_at = now() WHERE till_id = $1 AND revoked_at IS NULL', [tillId]);
       await audit(db, businessId, 'till turned off', tillId, userId);

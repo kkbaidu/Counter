@@ -11,6 +11,8 @@ export const makeAuth = (pool: pg.Pool, { allowSignUp = false } = {}) => betterA
   appName: 'Counter',
   secret: env('BETTER_AUTH_SECRET'),
   baseURL: 'http://127.0.0.1:56060',
+  // the owner's screens reach the API through the web server, so the cookie is same-origin
+  trustedOrigins: ['http://localhost:5190', 'http://localhost:5180'],
   database: drizzleAdapter(drizzle(pool), { provider: 'pg', schema }),
   // accounts are made by `pnpm owner:create`, never by a visitor
   emailAndPassword: { enabled: true, disableSignUp: !allowSignUp, autoSignIn: false, minPasswordLength: 12 },

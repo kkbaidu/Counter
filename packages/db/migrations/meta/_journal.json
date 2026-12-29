@@ -36,6 +36,20 @@
       "when": 1798584303857,
       "tag": "0004_sign_in_security",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798585907553,
+      "tag": "0005_names",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798585907824,
+      "tag": "0006_owner_screens",
+      "breakpoints": true
     }
   ]
 }

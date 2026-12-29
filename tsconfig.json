@@ -1,5 +1,5 @@
 {
-  "compilerOptions": { "target": "esnext", "module": "esnext", "moduleResolution": "bundler", "strict": true, "noEmit": true,
+  "compilerOptions": { "jsx": "react-jsx", "target": "esnext", "module": "esnext", "moduleResolution": "bundler", "strict": true, "noEmit": true,
     "allowImportingTsExtensions": true, "skipLibCheck": true, "lib": ["esnext", "dom", "dom.iterable"], "types": ["node"] },
   "include": ["apps/*/src", "apps/till/vite.config.ts", "packages/*/src", "packages/sync/*.ts", "packages/db/drizzle.config.ts", "tests", "playwright.config.ts"]
 }
