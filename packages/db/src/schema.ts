@@ -52,6 +52,7 @@ export const product = pgTable('product', {
   unitName: text('unit_name').notNull().default('Each'), // what one piece is called
   barcode: text('barcode'),
   active: boolean('active').notNull().default(true), // off the tills; never deleted, as sales refer to it
+  lowAt: integer('low_at').notNull().default(0), // pieces left at which to warn
 }, t => [
   unique().on(t.businessId, t.id), uniqueIndex('product_barcode').on(t.businessId, t.barcode),
   check('product_price', sql`price_pesewas >= 0`),
@@ -144,6 +145,8 @@ export const saleFlag = pgTable('sale_flag', {
 export const stockMovement = pgTable('stock_movement', {
   id: id(), businessId: businessId(), productId: uuid('product_id').notNull(),
   qty: integer('qty').notNull(), kind: text('kind').notNull(), saleLineId: uuid('sale_line_id').unique(),
+  at: at('at').defaultNow(), // when it happened, by the till's clock for a till's movements
+  docId: uuid('doc_id'), returnId: uuid('return_id'), // the delivery, write-off, count or return behind it
 }, t => [
   foreignKey({ columns: [t.businessId, t.productId], foreignColumns: [product.businessId, product.id] }),
   foreignKey({ columns: [t.businessId, t.saleLineId], foreignColumns: [saleLine.businessId, saleLine.id] }),
@@ -224,4 +227,60 @@ export const tillEvent = pgTable('till_event', {
   foreignKey({ columns: [t.businessId, t.tillId], foreignColumns: [till.businessId, till.id] }),
   foreignKey({ columns: [t.businessId, t.staffId], foreignColumns: [staff.businessId, staff.id] }),
   check('till_event_kind', sql`kind IN ('discount', 'sale_cleared', 'pin_locked', 'pin_unlocked')`),
+]);
+
+// Goods brought back. The sale it came from is never changed.
+export const saleReturn = pgTable('sale_return', {
+  id: uuid('id').primaryKey(), businessId: businessId(), tillId: uuid('till_id').notNull(), saleId: uuid('sale_id').notNull(),
+  returnNo: text('return_no').notNull(), reason: text('reason').notNull(), refundPesewas: money('refund_pesewas'),
+  // no foreign keys, as on a sale: the money has left the drawer whoever it names
+  staffId: uuid('staff_id'), shiftId: uuid('shift_id'), approvedBy: uuid('approved_by'),
+  deviceTime: at('device_time'), receivedAt: at('received_at').defaultNow(),
+}, t => [
+  unique().on(t.businessId, t.id), unique().on(t.businessId, t.returnNo),
+  foreignKey({ columns: [t.businessId, t.tillId], foreignColumns: [till.businessId, till.id] }),
+  foreignKey({ columns: [t.businessId, t.saleId], foreignColumns: [sale.businessId, sale.id] }),
+  check('sale_return_refund', sql`refund_pesewas >= 0`),
+]);
+
+export const saleReturnLine = pgTable('sale_return_line', {
+  id: uuid('id').primaryKey(), businessId: businessId(), returnId: uuid('return_id').notNull(), saleLineId: uuid('sale_line_id').notNull(),
+  qty: integer('qty').notNull(), restock: boolean('restock').notNull(), amountPesewas: money('amount_pesewas'),
+  basePesewas: money('base_pesewas'), nhilPesewas: money('nhil_pesewas'), getfundPesewas: money('getfund_pesewas'), vatPesewas: money('vat_pesewas'),
+}, t => [
+  foreignKey({ columns: [t.businessId, t.returnId], foreignColumns: [saleReturn.businessId, saleReturn.id] }),
+  foreignKey({ columns: [t.businessId, t.saleLineId], foreignColumns: [saleLine.businessId, saleLine.id] }),
+  check('sale_return_line_qty', sql`qty > 0`),
+  check('sale_return_line_adds_up', sql`amount_pesewas = base_pesewas + nhil_pesewas + getfund_pesewas + vat_pesewas`),
+  check('sale_return_line_not_negative', sql`least(base_pesewas, nhil_pesewas, getfund_pesewas, vat_pesewas) >= 0`),
+]);
+
+// A delivery, write-off, adjustment or count: who brought what, from a till or the owner's screens.
+export const stockDoc = pgTable('stock_doc', {
+  id: uuid('id').primaryKey(), businessId: businessId(), kind: text('kind').notNull(),
+  tillId: uuid('till_id'), staffId: uuid('staff_id'), userId: text('user_id'),
+  supplier: text('supplier').notNull().default(''), noteNo: text('note_no').notNull().default(''), reason: text('reason').notNull().default(''),
+  deviceTime: at('device_time'), receivedAt: at('received_at').defaultNow(),
+}, t => [
+  unique().on(t.businessId, t.id),
+  foreignKey({ columns: [t.businessId, t.tillId], foreignColumns: [till.businessId, till.id] }),
+  check('stock_doc_kind', sql`kind IN ('delivery', 'writeoff', 'adjust', 'count')`),
+]);
+
+export const stockDocLine = pgTable('stock_doc_line', {
+  id: uuid('id').primaryKey(), businessId: businessId(), docId: uuid('doc_id').notNull(), productId: uuid('product_id').notNull(),
+  qty: integer('qty').notNull(), // pieces; for a count, what was seen
+  costPesewas: bigint('cost_pesewas', { mode: 'number' }), expires: date('expires'), // owner's eyes only for cost
+}, t => [
+  foreignKey({ columns: [t.businessId, t.docId], foreignColumns: [stockDoc.businessId, stockDoc.id] }),
+  foreignKey({ columns: [t.businessId, t.productId], foreignColumns: [product.businessId, product.id] }),
+]);
+
+// What the owner decided about a count. A count changes stock only once it is 'corrected'.
+export const stockCountDecision = pgTable('stock_count_decision', {
+  id: uuid('id').primaryKey().defaultRandom(), businessId: businessId(), docId: uuid('doc_id').notNull().unique(),
+  decision: text('decision').notNull(), userId: text('user_id').notNull(), at: at('at').defaultNow(),
+}, t => [
+  foreignKey({ columns: [t.businessId, t.docId], foreignColumns: [stockDoc.businessId, stockDoc.id] }),
+  check('stock_count_decision_kind', sql`decision IN ('corrected', 'recount')`),
 ]);

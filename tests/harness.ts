@@ -57,7 +57,7 @@ export async function makeOwner(business: string, role = 'owner') {
 }
 
 /** A person who works the till, put straight into the database as the owner's request would. */
-export async function makeStaff(sql: pg.Client, name: string, role: 'cashier' | 'manager', pin: string) {
+export async function makeStaff(sql: pg.Client, name: string, role: 'cashier' | 'manager' | 'stock_keeper', pin: string) {
   return (await sql.query('INSERT INTO staff (business_id, name, role, pin_hash) VALUES ($1,$2,$3,$4) RETURNING id', [SHOP, name, role, await hashPin(pin)])).rows[0].id as string;
 }
 
@@ -182,7 +182,8 @@ export const test = base.extend<{ net: Net; sql: pg.Client; device: (code?: stri
     // Test reset only. DELETE, because a TRUNCATE did not reach tills through PowerSync.
     // 'replica' switches off the append-only triggers for this one session.
     await db.query(`SET session_replication_role = replica;
-      DELETE FROM audit_event; DELETE FROM enrolment_code; DELETE FROM till_credential; DELETE FROM sale_flag; DELETE FROM till_event; DELETE FROM cash_movement; DELETE FROM shift_close; DELETE FROM shift; DELETE FROM payment; DELETE FROM stock_movement; DELETE FROM sale_line; DELETE FROM sale; DELETE FROM rejected_write; DELETE FROM staff; DELETE FROM product_size; DELETE FROM product_photo;
+      DELETE FROM audit_event; DELETE FROM enrolment_code; DELETE FROM till_credential; DELETE FROM stock_count_decision; DELETE FROM stock_movement; DELETE FROM stock_doc_line; DELETE FROM stock_doc; DELETE FROM sale_return_line; DELETE FROM sale_return; DELETE FROM sale_flag; DELETE FROM till_event; DELETE FROM cash_movement; DELETE FROM shift_close; DELETE FROM shift; DELETE FROM payment; DELETE FROM stock_movement; DELETE FROM sale_line; DELETE FROM sale; DELETE FROM rejected_write; DELETE FROM staff; DELETE FROM product_size; DELETE FROM product_photo;
+      UPDATE product SET low_at = 0 WHERE low_at <> 0;
       DELETE FROM product WHERE business_id = '${SHOP}' AND name LIKE 'Test %';
       DELETE FROM till WHERE business_id = '${SHOP}' AND id NOT IN ('${tillId('MAD-1')}', '${tillId('MAD-2')}');
       SET session_replication_role = origin`);

@@ -1,0 +1,66 @@
+/* Returns and stock. Everything else comes from app.css, owner.css, products.css and shifts.css. */
+.thumb{width:56px;height:56px;border-radius:14px;background:var(--soft) center/cover;flex:none}
+.slist{display:grid;gap:10px}
+.sitem{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:14px;align-items:center;padding:12px;border-radius:22px;background:var(--card);box-shadow:var(--shadow);text-align:left;width:100%}
+button.sitem{border-radius:22px;min-height:0;font-weight:500}
+.sitem b{display:block}
+.sitem .end{display:flex;gap:10px;align-items:center;justify-content:flex-end;text-align:right}
+.card .sitem{background:var(--soft);box-shadow:none}
+.sitem.done-already{opacity:.55}
+.sitem .extra{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap}
+.sitem .extra button{background:var(--card);min-height:40px}
+.sitem .extra button[aria-pressed=true]{background:var(--ink);color:var(--card)}
+.sitem .stepper{background:var(--card)}
+.sitem .stepper button{background:var(--soft);box-shadow:none}
+.stepper input{width:58px;min-height:40px;text-align:center;font-weight:800;padding:0;background:transparent}
+.side .charge{width:100%}
+.tasks{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}
+.task{display:grid;justify-items:start;gap:6px;text-align:left;padding:22px;border-radius:26px;background:var(--card);box-shadow:var(--shadow)}
+.task i{font-size:44px;color:var(--accent)}
+.task b{font-size:1.125rem}
+.task span{color:var(--muted);font-weight:500}
+.health{display:flex;height:22px;border-radius:999px;overflow:hidden;gap:3px}
+.health i{flex:var(--n);background:var(--accent)}
+.health i.low{background:#e9a23b}.health i.out{background:var(--bad)}
+.legend{display:flex;gap:18px;flex-wrap:wrap;margin-top:12px}
+.legend span{display:flex;gap:8px;align-items:center}
+.legend i{width:12px;height:12px;border-radius:4px;background:var(--accent)}
+.legend i.low{background:#e9a23b}.legend i.out{background:var(--bad)}
+.level{display:grid;gap:6px;width:180px}
+.level .track{height:10px;border-radius:999px;background:var(--hair);position:relative}
+.level .track i{display:block;height:100%;border-radius:999px;background:var(--accent);width:var(--w)}
+.level .track i.low{background:#e9a23b}
+.level .track u{position:absolute;top:-3px;bottom:-3px;left:var(--at);width:2px;background:var(--ink);opacity:.5}
+.graph{width:100%;height:auto;display:block;margin-top:10px}
+.graph text{font-size:11px;font-weight:700;fill:var(--muted)}
+.paper{max-width:420px;width:100%;margin:0 auto;text-align:left}
+.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.scan{display:flex;gap:10px}
+.diff{font-weight:800}.diff.minus{color:var(--bad)}.diff.plus{color:var(--warn)}
+.page>.narrow{max-width:640px;width:100%;margin:0 auto}
+@media (max-width:760px){
+  .level{width:96px}
+  .sitem.receive,.sitem.row4{grid-template-columns:auto minmax(0,1fr)}
+  .sitem.receive .end,.sitem.row4 .end{grid-column:1/-1;justify-content:space-between}
+}
+button.ev{border-radius:18px;width:100%;text-align:left;min-height:0}
+.head-row .thumb+h1{margin-right:auto}
+/* on the real screens */
+.thumb{display:block;object-fit:cover;overflow:hidden}
+button.ev{border-radius:18px;width:100%;text-align:left;min-height:0;border:0}
+.head-row .thumb+h1{margin-right:auto}
+.body>.work{flex:1;overflow:auto;padding:8px 20px 20px 4px}
+.work>.stack>h1,.work h1{margin:0}
+.work .narrow{max-width:640px;width:100%;margin:0 auto}
+.qty{display:flex;gap:8px;align-items:center}
+.qty select{width:auto;min-height:40px}
+.sitem .stepper input{border:0}
+.chips button[aria-pressed=true]{background:var(--ink);color:var(--card)}
+@media (max-width:760px){.body>.work{padding:8px 12px 16px}.nav button{width:auto;min-width:56px}}
+/* owner */
+.health i.none{background:var(--hair)}.legend i.none{background:var(--hair)}
+a.sitem,a.ev,a.chip,a.button{text-decoration:none;color:inherit}
+a.button{display:inline-flex;align-items:center;gap:8px;min-height:46px;padding:0 18px;border-radius:999px;font-weight:600}
+a.button.primary{color:var(--on)}
+.thumb img{width:100%;height:100%;object-fit:cover}
+.thumb{place-items:center;display:grid;font-size:24px;color:var(--muted)}

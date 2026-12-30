@@ -58,6 +58,12 @@ In the owner screens, **Products** adds, edits and imports what the shop sells. 
 
 Add people under **Staff** in the owner screens, each with a job and a 4-digit PIN. With no cashier or manager added, tills sell as before. Once there is one, a till asks who is selling, and they open a shift by counting the drawer. **Drawer** records cash put in or taken out; **Close** counts the drawer at the end. A manager’s PIN allows a 5% discount, unlocks a locked PIN and closes someone else’s shift. **Shifts** and **Activity** show the owner what happened.
 
+## Returns and stock
+
+On a till, **Returns** finds a sale by its receipt number. A manager’s PIN is needed, the cash comes from the drawer, and each item goes back on the shelf or is marked damaged. With no internet a till can only return its own sales.
+
+A person with the **Stock keeper** job signs in on a till to receive deliveries, count the shelves and write off stock. **Stock** in the owner screens shows what is left, each product’s history and the warning level, and takes deliveries and corrections. A count changes nothing until you accept it there. A product shows as “not counted yet” until it has had a delivery or an accepted count. Returns and the stock keeper need staff to be set up.
+
 ## Test
 
 ```bash

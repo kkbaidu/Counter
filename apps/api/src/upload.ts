@@ -1,7 +1,7 @@
 // Applies one till transaction (a sale and its lines) exactly once.
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
-import { saleProblem, settle, type LineRecord, type Payment, type SaleRecord, type TaxRate } from '@counter/domain';
+import { refundFor, returnProblem, saleProblem, sellsAtTill, settle, type LineRecord, type Payment, type SaleRecord, type TaxRate } from '@counter/domain';
 import { asBusiness } from './database.ts';
 
 export type Op = { op: string; table: string; id: string; data?: Record<string, any> };
@@ -27,6 +27,8 @@ export async function applyTransaction(pool: pg.Pool, who: Who, ops: Op[]): Prom
     return await asBusiness(pool, who.businessId, async db => {
       // two copies of the same upload arriving together queue up here
       await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [who.businessId + saleId]);
+      if (ops.some(o => o.table === 'sale_return')) return writeReturn(db, who, ops);
+      if (ops.some(o => o.table === 'stock_doc')) return writeStock(db, who, ops);
       return drawer ? record(db, who, ops) : write(db, who, ops);
     });
   } catch (e: any) {
@@ -38,7 +40,7 @@ export async function applyTransaction(pool: pg.Pool, who: Who, ops: Op[]): Prom
     await asBusiness(pool, who.businessId, db => db.query(
       `INSERT INTO rejected_write (business_id, till_id, sale_id, receipt_no, reason, payload, payload_hash)
        VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (business_id, sale_id, payload_hash) DO NOTHING`,
-      [who.businessId, who.tillId, saleId, sales[0]?.data?.receipt_no ?? null, reason, payload,
+      [who.businessId, who.tillId, saleId, sales[0]?.data?.receipt_no ?? ops.find(o => o.table === 'sale_return')?.data?.return_no ?? null, reason, payload,
        createHash('sha256').update(payload).digest('hex')]));
     return { status: 'rejected', reason };
   }
@@ -80,8 +82,8 @@ async function write(db: pg.PoolClient, who: Who, ops: Op[]): Promise<Result> {
       `INSERT INTO sale_line (id, business_id, sale_id, product_id, name, size_id, pieces, ${LINE.join()}) VALUES (${params(7 + LINE.length)})`,
       [x.id, who.businessId, sale.id, x.product_id, x.name, x.size_id, x.pieces, ...LINE.map(k => x[k])]);
     await db.query(
-      `INSERT INTO stock_movement (business_id, product_id, qty, kind, sale_line_id) VALUES ($1,$2,$3,'sale',$4)`,
-      [who.businessId, x.product_id, -x.qty * x.pieces, x.id]); // stock is counted in pieces
+      `INSERT INTO stock_movement (business_id, product_id, qty, kind, sale_line_id, at) VALUES ($1,$2,$3,'sale',$4,$5)`,
+      [who.businessId, x.product_id, -x.qty * x.pieces, x.id, sale.device_time]); // stock is counted in pieces
   }
   for (const x of payments) {
     await db.query('INSERT INTO payment (id, business_id, sale_id, method, amount_pesewas) VALUES ($1,$2,$3,$4,$5)',
@@ -89,6 +91,108 @@ async function write(db: pg.PoolClient, who: Who, ops: Op[]): Promise<Result> {
   }
   for (const reason of flags) {
     await db.query('INSERT INTO sale_flag (business_id, sale_id, reason) VALUES ($1,$2,$3)', [who.businessId, sale.id, reason]);
+  }
+  return { status: 'applied' };
+}
+
+const RETURNED = ['amount_pesewas', 'base_pesewas', 'nhil_pesewas', 'getfund_pesewas', 'vat_pesewas'] as const;
+const when = (v: unknown) => {
+  if (Number.isNaN(new Date(String(v)).getTime())) throw new Rejected('record has no valid time');
+  return String(v);
+};
+/** The one header of this kind, its lines, and nothing else. */
+function parts(who: Who, ops: Op[], head: string, line: string, parent: string) {
+  if (ops.some(o => o.op !== 'PUT')) throw new Rejected('a till cannot change or delete records');
+  const heads = ops.filter(o => o.table === head), lines = ops.filter(o => o.table === line);
+  if (heads.length !== 1 || !lines.length || lines.length !== ops.length - 1) throw new Rejected('expected one record and its lines');
+  const data: Record<string, any> = { ...heads[0]!.data, id: heads[0]!.id };
+  if (data.till_id !== who.tillId) throw new Rejected('record belongs to another till');
+  if (lines.some(o => o.data?.[parent] !== data.id)) throw new Rejected('line belongs to another record');
+  return { data, lines: lines.map(o => ({ ...o.data, id: o.id }) as Record<string, any>) };
+}
+
+/**
+ * Goods brought back. The money has already left the drawer, so a return that should not have been
+ * allowed is kept and flagged on the sale; one whose figures do not add up is refused.
+ */
+async function writeReturn(db: pg.PoolClient, who: Who, ops: Op[]): Promise<Result> {
+  const { data, lines } = parts(who, ops, 'sale_return', 'sale_return_line', 'return_id');
+  if (!String(data.return_no).startsWith(who.tillCode + '-R')) throw new Rejected('return number belongs to another till');
+  const stored = (await db.query('SELECT return_no, refund_pesewas FROM sale_return WHERE id = $1', [data.id])).rows[0];
+  if (stored) {
+    if (stored.return_no === data.return_no && Number(stored.refund_pesewas) === data.refund_pesewas) return { status: 'duplicate' };
+    throw new Rejected('a different return already has this id');
+  }
+  // returns of one sale take turns, so the same goods cannot come back twice
+  await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 2))', [who.businessId + data.sale_id]);
+  if (!(await db.query('SELECT 1 FROM sale WHERE id = $1', [data.sale_id])).rowCount) throw new Rejected('unknown sale');
+  if (new Set(lines.map(l => l.sale_line_id)).size !== lines.length) throw new Rejected('a line is returned twice');
+
+  const flags: string[] = [];
+  const sold = [];
+  let refund = 0;
+  for (const l of lines) {
+    const s = (await db.query(
+      `SELECT product_id, pieces, qty, line_total_pesewas::int, base_pesewas::int, nhil_pesewas::int, getfund_pesewas::int, vat_pesewas::int,
+         (SELECT coalesce(sum(qty), 0)::int FROM sale_return_line r WHERE r.sale_line_id = sale_line.id) AS returned
+       FROM sale_line WHERE id = $1 AND sale_id = $2`, [l.sale_line_id, data.sale_id])).rows[0];
+    if (!s) throw new Rejected('that line is not on this sale');
+    const problem = returnProblem(s.qty, s.returned, l.qty);
+    if (problem) throw new Rejected(problem);
+    const matches = (before: number) => {
+      const want = refundFor(s, before, l.qty);
+      return RETURNED.every(k => want[k] === l[k]);
+    };
+    if (!matches(s.returned)) {
+      // a till that had not heard of an earlier return rounds from a different start
+      if (!Array.from({ length: s.qty - l.qty + 1 }, (_, i) => i).some(matches)) throw new Rejected('refund does not match what was sold');
+      flags.push('return rounded without knowing of an earlier one');
+    }
+    refund += l.amount_pesewas;
+    sold.push(s);
+  }
+  if (refund !== data.refund_pesewas) throw new Rejected('refund does not match its lines');
+
+  const approver = (await db.query("SELECT 1 FROM staff WHERE id = $1 AND role = 'manager'", [data.approved_by ?? null])).rowCount;
+  if (!approver) flags.push('return without a manager’s approval');
+  const at = when(data.device_time);
+  await db.query(
+    `INSERT INTO sale_return (id, business_id, till_id, sale_id, return_no, reason, refund_pesewas, staff_id, shift_id, approved_by, device_time)
+     VALUES (${params(11)})`,
+    [data.id, who.businessId, who.tillId, data.sale_id, data.return_no, String(data.reason ?? '').slice(0, 80), refund,
+      data.staff_id ?? null, data.shift_id ?? null, data.approved_by ?? null, at]);
+  for (const [i, l] of lines.entries()) {
+    const restock = flag(l.restock);
+    await db.query(`INSERT INTO sale_return_line (id, business_id, return_id, sale_line_id, qty, restock, ${RETURNED.join()}) VALUES (${params(6 + RETURNED.length)})`,
+      [l.id, who.businessId, data.id, l.sale_line_id, l.qty, restock, ...RETURNED.map(k => l[k])]);
+    if (restock) {
+      await db.query(`INSERT INTO stock_movement (business_id, product_id, qty, kind, return_id, at) VALUES ($1,$2,$3,'return',$4,$5)`,
+        [who.businessId, sold[i]!.product_id, l.qty * sold[i]!.pieces, data.id, at]);
+    }
+  }
+  for (const reason of flags) await db.query('INSERT INTO sale_flag (business_id, sale_id, reason) VALUES ($1,$2,$3)', [who.businessId, data.sale_id, reason]);
+  return { status: 'applied' };
+}
+
+/** A delivery, write-off or count from the stock keeper. A count moves nothing until the owner says. */
+async function writeStock(db: pg.PoolClient, who: Who, ops: Op[]): Promise<Result> {
+  const { data, lines } = parts(who, ops, 'stock_doc', 'stock_doc_line', 'doc_id');
+  if (!['delivery', 'writeoff', 'count'].includes(data.kind)) throw new Rejected('a till cannot make that kind of record');
+  if (lines.some(l => !Number.isInteger(l.qty) || l.qty < (data.kind === 'count' ? 0 : 1) || l.qty > 1_000_000)) throw new Rejected('quantity is not valid');
+  if ((await db.query('SELECT 1 FROM stock_doc WHERE id = $1', [data.id])).rowCount) return { status: 'duplicate' };
+  const at = when(data.device_time);
+  const text = (v: unknown) => String(v ?? '').slice(0, 80);
+  await db.query(
+    `INSERT INTO stock_doc (id, business_id, kind, till_id, staff_id, supplier, note_no, reason, device_time) VALUES (${params(9)})`,
+    [data.id, who.businessId, data.kind, who.tillId, data.staff_id ?? null, text(data.supplier), text(data.note_no), text(data.reason), at]);
+  const sign = data.kind === 'delivery' ? 1 : data.kind === 'writeoff' ? -1 : 0;
+  for (const l of lines) {
+    await db.query('INSERT INTO stock_doc_line (id, business_id, doc_id, product_id, qty, expires) VALUES ($1,$2,$3,$4,$5,$6)',
+      [l.id, who.businessId, data.id, l.product_id, l.qty, l.expires || null]);
+    if (sign) {
+      await db.query('INSERT INTO stock_movement (business_id, product_id, qty, kind, doc_id, at) VALUES ($1,$2,$3,$4,$5,$6)',
+        [who.businessId, l.product_id, sign * l.qty, data.kind === 'delivery' ? 'receipt' : 'writeoff', data.id, at]);
+    }
   }
   return { status: 'applied' };
 }
@@ -156,7 +260,7 @@ async function check(db: pg.PoolClient, who: Who, sale: Sale, lines: Line[]): Pr
   }
   // staff sign-in is optional: a shop with nobody added sells as before
   const people = (await db.query('SELECT id, role, active FROM staff')).rows;
-  if (people.length) {
+  if (people.some(p => sellsAtTill(p.role))) {
     const found = (id: string | null | undefined) => people.find(p => p.id === id);
     if (!found(sale.staff_id)) flags.push('nobody was signed in');
     if (sale.discount_pesewas > 0 && found(sale.approved_by)?.role !== 'manager') flags.push('discount without a manager’s approval');

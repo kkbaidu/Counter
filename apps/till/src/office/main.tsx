@@ -11,6 +11,8 @@ import { Catalogue } from './catalogue.tsx';
 import './products.css';
 import '../staff.css';
 import { Activity, Shifts, Staff } from './staff.tsx';
+import '../stock.css';
+import { CheckCount, ProductStock, ReceiveStock, StockPage } from './stock.tsx';
 import { Tills } from './tills.tsx';
 import { Icon, Note } from '../ui.tsx';
 
@@ -27,8 +29,10 @@ function Shop({ business, name, dark, onTheme, onSignOut }: { business: Business
     addEventListener('hashchange', changed);
     return () => removeEventListener('hashchange', changed);
   }, []);
-  const PAGES = [['#tills', 'devices', 'Tills'], ['#products', 'package', 'Products'], ['#staff', 'users', 'Staff'], ['#shifts', 'money', 'Shifts'], ['#activity', 'list-checks', 'Activity']] as const;
-  const page = PAGES.find(p => p[0] === hash)?.[0] ?? '#tills';
+  const PAGES = [['#tills', 'devices', 'Tills'], ['#products', 'package', 'Products'], ['#stock', 'stack', 'Stock'], ['#staff', 'users', 'Staff'], ['#shifts', 'money', 'Shifts'], ['#activity', 'list-checks', 'Activity']] as const;
+  // '#stock/receive', '#stock/<product>' and '#count/<id>' all sit under Stock
+  const [first, second] = hash.split('/');
+  const page = first === '#count' ? '#stock' : PAGES.find(p => p[0] === first)?.[0] ?? '#tills';
   const view = { businessId: business.id, onSignOut };
   return <div className="shell">
     <nav className="nav" aria-label="Screens">
@@ -43,7 +47,9 @@ function Shop({ business, name, dark, onTheme, onSignOut }: { business: Business
         <button className="round" aria-label="Sign out" title="Sign out" onClick={onSignOut}><Icon name="sign-out" /></button>
       </header>
       <main><div className="page">
-        {page === '#products' ? <Catalogue {...view} /> : page === '#staff' ? <Staff {...view} /> : page === '#shifts' ? <Shifts {...view} />
+        {first === '#count' && second ? <CheckCount key={second} id={second} {...view} />
+          : page === '#stock' ? second === 'receive' ? <ReceiveStock {...view} /> : second ? <ProductStock key={second} id={second} {...view} /> : <StockPage {...view} />
+          : page === '#products' ? <Catalogue {...view} /> : page === '#staff' ? <Staff {...view} /> : page === '#shifts' ? <Shifts {...view} />
           : page === '#activity' ? <Activity {...view} /> : <Tills business={business} onSignOut={onSignOut} />}
       </div></main>
     </div>

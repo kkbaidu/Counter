@@ -4,8 +4,11 @@ import '@phosphor-icons/web/duotone';
 import '../base.css';
 import './sell.css';
 import '../staff.css';
+import '../stock.css';
+import { Returns } from './returns.tsx';
+import { Keeper, KEEPER_NAV, type KeeperView } from './stock.tsx';
 import { CashDialog, CloseShift, Gate, PinCheck } from './staff.tsx';
-import { priceSale } from '@counter/domain';
+import { priceSale, sellsAtTill } from '@counter/domain';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { completeSale, db, enrol, loadTill, logEvent, queueLength, type SoldBy } from '../db.ts';
@@ -193,28 +196,34 @@ function App() {
   useEffect(() => { void (async () => setMayClear(!(await navigator.storage.persisted()) && !(await navigator.storage.persist())))(); }, []);
   // who is signed in is not remembered, so a restarted till is a locked till
   const [meId, setMe] = useState<string | null>(null);
-  const [view, setView] = useState<'sell' | 'cash' | 'count'>('sell');
+  const [view, setView] = useState<'sell' | 'cash' | 'count' | 'returns' | KeeperView>('sell');
   const [justClosed, setJustClosed] = useState(false);
   const cart = useState<Line[]>([]);
   if (!state) return <p className="empty">Opening…</p>;
   const { till, shop, sync, shift } = state;
-  const staffOn = !!till && !till.revoked && state.people.length > 0;
+  // with nobody to sell, a till stays as it was before staff were added
+  const staffOn = !!till && !till.revoked && state.people.some(p => sellsAtTill(p.role));
   const me = staffOn ? state.people.find(p => p.id === meId) ?? null : null;
   const lock = () => { setMe(null); setView('sell'); };
   if (justClosed) return <Dialog title="Shift closed" onClose={() => { setJustClosed(false); cart[1]([]); lock(); }}>
     <p>The count and any note go to the owner.</p><button className="primary charge" data-focus onClick={() => { setJustClosed(false); cart[1]([]); lock(); }}>Done</button></Dialog>;
   // nobody sells until they are signed in, with their own drawer open
   const own = !!me && shift?.staff_id === me.id;
-  if (staffOn && !(own || me && shift && view === 'count')) {
+  const keeper = me?.role === 'stock_keeper';
+  const keeperView = view === 'receive' || view === 'count' || view === 'writeoff' ? view : 'keeper';
+  if (staffOn && !(own || keeper || me && shift && view === 'count')) {
     return <Gate state={state} selling={cart[0].length > 0} me={me} branch={state.branch} onSignIn={p => setMe(p.id)} onBack={lock} onCloseOther={() => setView('count')} />;
   }
 
   return <div className="shell">
     <nav className="nav" aria-label="Screens">
       <span className="logo" aria-hidden="true"><Icon name="storefront" bold /></span>
-      <button aria-current={view === 'count' ? undefined : 'page'} onClick={() => setView('sell')}><Icon name="basket" />Sell</button>
-      {me && own && <><button onClick={() => setView('cash')}><Icon name="money" />Drawer</button>
-        <button aria-current={view === 'count' ? 'page' : undefined} onClick={() => setView('count')}><Icon name="flag-checkered" />Close</button></>}
+      {keeper ? KEEPER_NAV.map(([to, icon, label]) => <button key={to} aria-current={keeperView === to ? 'page' : undefined} onClick={() => setView(to)}><Icon name={icon} />{label}</button>) : <>
+        <button aria-current={view === 'sell' || view === 'cash' ? 'page' : undefined} onClick={() => setView('sell')}><Icon name="basket" />Sell</button>
+        {me && own && <><button aria-current={view === 'returns' ? 'page' : undefined} onClick={() => setView('returns')}><Icon name="arrow-u-up-left" />Returns</button>
+          <button onClick={() => setView('cash')}><Icon name="money" />Drawer</button>
+          <button aria-current={view === 'count' ? 'page' : undefined} onClick={() => setView('count')}><Icon name="flag-checkered" />Close</button></>}
+      </>}
     </nav>
     <div className="stage">
       <header className="top">
@@ -232,9 +241,11 @@ function App() {
             <ul id="problems">{state.refused.map(r => <li key={`${r.receipt_no} ${r.reason}`}>{r.receipt_no ?? 'A drawer record'}: {r.reason}</li>)}</ul></div>}
           {till?.revoked && <Enrol />}
         </div>
-        {!till ? <Enrol /> : (!me || own) && <Sell state={state} me={me} cart={cart} active={view !== 'count'} />}
-        {view === 'count' && me && shift && <CloseShift shift={shift} me={me} offline={sync.state === 'offline'} onClosed={() => setJustClosed(true)} />}
-        {view === 'cash' && me && shift && <CashDialog shift={shift} me={me} onClose={() => setView('sell')} />}
+        {!till ? <Enrol /> : (!me || own) && !keeper && <Sell state={state} me={me} cart={cart} active={view === 'sell' || view === 'cash'} />}
+        {keeper && <Keeper state={state} me={me} view={keeperView} onView={setView} />}
+        {view === 'returns' && me && own && <Returns state={state} me={me} shiftId={shift!.id} />}
+        {view === 'count' && !keeper && me && shift && <CloseShift shift={shift} me={me} offline={sync.state === 'offline'} onClosed={() => setJustClosed(true)} />}
+        {view === 'cash' && !keeper && me && shift && <CashDialog shift={shift} me={me} onClose={() => setView('sell')} />}
       </main>
     </div>
   </div>;

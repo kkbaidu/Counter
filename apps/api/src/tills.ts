@@ -1,6 +1,7 @@
 // Enrolling tills, turning them off, and the short token an enrolled till works with.
 import { productRoutes } from './products.ts';
 import { staffRoutes } from './staff.ts';
+import { stockRoutes } from './stock.ts';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { jwtVerify, SignJWT } from 'jose';
 import type pg from 'pg';
@@ -128,6 +129,7 @@ export function ownerRoutes(pools: Pools, auth: ReturnType<typeof makeAuth>) {
 
   productRoutes(routes, pools, ownerOnly);
   staffRoutes(routes, pools, ownerOnly);
+  stockRoutes(routes, pools, ownerOnly);
   return routes;
 }
 
@@ -151,12 +153,14 @@ export function tillRoutes(pools: Pools) {
       await audit(db, businessId, 'till enrolled', tillId);
       // receipt numbers carry on from the highest the server has seen, refused sales included
       return (await db.query(
-        `SELECT code, (SELECT coalesce(max(substring(receipt_no FROM '[0-9]+$')::int), 0) FROM
+        `SELECT code, (SELECT coalesce(max(substring(return_no FROM '[0-9]+$')::int), 0) FROM
+            (SELECT return_no FROM sale_return WHERE till_id = $1 UNION ALL SELECT receipt_no FROM rejected_write WHERE till_id = $1) r
+            WHERE starts_with(return_no, till.code || '-R')) AS "lastReturn", (SELECT coalesce(max(substring(receipt_no FROM '[0-9]+$')::int), 0) FROM
             (SELECT receipt_no FROM sale WHERE till_id = $1 UNION ALL SELECT receipt_no FROM rejected_write WHERE till_id = $1) r
             WHERE starts_with(receipt_no, till.code || '-')) AS last
          FROM till WHERE id = $1`, [tillId])).rows[0];
     });
-    return c.json({ tillId, tillCode: till.code, credential: `${businessId}.${tillId}.${secret}`, lastReceiptNo: till.last });
+    return c.json({ tillId, tillCode: till.code, credential: `${businessId}.${tillId}.${secret}`, lastReceiptNo: till.last, lastReturnNo: till.lastReturn });
   });
 
   routes.post('/token', async c => {

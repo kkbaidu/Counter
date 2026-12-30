@@ -36,8 +36,8 @@ const Face = ({ name }: { name: string }) =>
 
 const ROLES: Record<Role, { label: string; can: [boolean, string][] }> = {
   cashier: { label: 'Cashier', can: [[true, 'Sell and take payment'], [true, 'Open and close their own shift'], [false, 'Discounts need a manager'], [false, 'Never sees cost or profit']] },
-  manager: { label: 'Manager', can: [[true, 'Everything a cashier does'], [true, 'Approve discounts'], [true, 'Unlock a PIN and close another person’s shift'], [false, 'Cannot change prices or staff']] },
-  stock_keeper: { label: 'Stock keeper', can: [[false, 'Cannot sell'], [false, 'Stock screens are not built yet'], [false, 'Never sees profit']] },
+  manager: { label: 'Manager', can: [[true, 'Everything a cashier does'], [true, 'Approve discounts and returns'], [true, 'Unlock a PIN and close another person’s shift'], [false, 'Cannot change prices or staff']] },
+  stock_keeper: { label: 'Stock keeper', can: [[true, 'Receive, count and write off stock'], [false, 'Cannot sell'], [false, 'Never sees cost or profit']] },
 };
 
 export function Staff({ businessId, onSignOut }: { businessId: string; onSignOut: () => void }) {
@@ -116,6 +116,10 @@ function describe(e: Event): [string, string, boolean] {
     case 'pin_locked': return ['lock-simple', `${e.who}’s PIN was locked after 5 wrong tries`, true];
     case 'pin_unlocked': return ['lock-open', `${e.by} unlocked ${e.who}’s PIN`, false];
     case 'cash_out': return ['money', `${e.who} took out ${amount} (${e.text})`, false];
+    case 'return': return ['arrow-u-up-left', `${e.who ?? 'Someone'} took back goods, ${amount} (${e.text}), approved by ${e.by ?? 'nobody'}`, !e.by];
+    case 'stock_delivery': return ['truck', `${e.who ?? 'Someone'} received a delivery, ${e.amount} items`, false];
+    case 'stock_writeoff': return ['trash', `${e.who ?? 'Someone'} wrote off ${e.amount} (${e.text})`, true];
+    case 'stock_count': return ['clipboard-text', `${e.who ?? 'Someone'} sent a count of ${e.text} products`, false];
     case 'cash_in': return ['money', `${e.who} put in ${amount} (${e.text})`, false];
     // prices are written to the log in pesewas
     default: return ['tag', (e.text ?? '').replace(/(\d+) to (\d+) pesewas/, (_, a, b) => `${money(Number(a))} to ${money(Number(b))}`).replace(/^./, c => c.toUpperCase()), false];

@@ -1,12 +1,12 @@
 import { PowerSyncDatabase, WASQLiteVFS } from '@powersync/web';
 import { uuidv7 } from 'uuidv7';
-import { receiptNo, recordSale, settle, type TaxClass, type TaxRate } from '@counter/domain';
+import { receiptNo, recordSale, refundFor, settle, type SoldLine, type TaxClass, type TaxRate } from '@counter/domain';
 import { schema } from '@counter/sync';
 
 const API = 'http://127.0.0.1:56061';
 const SYNC = 'http://127.0.0.1:58081';
 
-export type Till = { id: string; code: string; credential: string; lastReceiptNo: number; revoked: boolean };
+export type Till = { id: string; code: string; credential: string; lastReceiptNo: number; lastReturnNo: number; revoked: boolean };
 export type CartLine = { product_id: string; name: string; qty: number; unit_price_pesewas: number; tax_class: TaxClass; size_id?: string | null; pieces?: number };
 
 // Only tells apart two tills tried side by side in one browser. Who the till is comes from enrolment.
@@ -22,8 +22,8 @@ export const db = new PowerSyncDatabase({
 });
 
 export async function loadTill() {
-  const d = await db.getOptional<{ till_id: string; code: string; credential: string; last_receipt_no: number; revoked: number }>('SELECT * FROM device');
-  till = d && { id: d.till_id, code: d.code, credential: d.credential, lastReceiptNo: d.last_receipt_no, revoked: d.revoked === 1 };
+  const d = await db.getOptional<{ till_id: string; code: string; credential: string; last_receipt_no: number; last_return_no: number | null; revoked: number }>('SELECT * FROM device');
+  till = d && { id: d.till_id, code: d.code, credential: d.credential, lastReceiptNo: d.last_receipt_no, lastReturnNo: d.last_return_no ?? 0, revoked: d.revoked === 1 };
   return till;
 }
 
@@ -38,8 +38,8 @@ export async function enrol(code: string) {
   if (till && till.id !== got.tillId && await queueLength()) throw new Error(`Use a code for ${till.code}: it still has sales to send.`);
   await db.writeTransaction(async tx => {
     await tx.execute('DELETE FROM device');
-    await tx.execute('INSERT INTO device (id, till_id, code, credential, last_receipt_no, revoked) VALUES (?,?,?,?,?,0)',
-      ['this', got.tillId, got.tillCode, got.credential, got.lastReceiptNo]);
+    await tx.execute('INSERT INTO device (id, till_id, code, credential, last_receipt_no, last_return_no, revoked) VALUES (?,?,?,?,?,?,0)',
+      ['this', got.tillId, got.tillCode, got.credential, got.lastReceiptNo, got.lastReturnNo]);
   });
 }
 
@@ -143,11 +143,54 @@ export async function drawer(shift: Shift) {
   const sales = await db.getAll<{ total: number }>('SELECT total_pesewas AS total FROM sale WHERE shift_id = ?', [shift.id]);
   const moves = await db.getAll<{ direction: 'in' | 'out'; amount_pesewas: number; reason: string }>(
     'SELECT direction, amount_pesewas, reason FROM cash_movement WHERE shift_id = ? ORDER BY device_time', [shift.id]);
+  // refunds left the same drawer
+  const returns = await db.getAll<{ return_no: string; refund_pesewas: number }>('SELECT return_no, refund_pesewas FROM sale_return WHERE shift_id = ? ORDER BY device_time', [shift.id]);
+  moves.push(...returns.map(r => ({ direction: 'out' as const, amount_pesewas: r.refund_pesewas, reason: `return ${r.return_no}` })));
   return { float: shift.float_pesewas, sales: sales.map(s => s.total), moves };
 }
 
+export type SoldLineRow = SoldLine & { id: string; product_id: string; name: string; unit_price_pesewas: number; returned: number; photo: string | null };
+
+/** Saves a return and its lines together on this till. Never waits for the network. */
+export async function completeReturn(saleId: string, picks: { line: SoldLineRow; qty: number; restock: boolean }[], reason: string,
+  by: { staffId: string; shiftId: string; approvedBy: string }) {
+  const me = till;
+  if (!me || me.revoked) throw new Error('this till is not enrolled');
+  const id = uuidv7(), at = now();
+  return db.writeTransaction(async tx => {
+    const counter = await tx.getOptional<{ last_no: number }>("SELECT last_no FROM till_counter WHERE id = 'return'");
+    const synced = await tx.get<{ n: number | null }>(
+      'SELECT MAX(CAST(substr(return_no, ?) AS INTEGER)) AS n FROM sale_return WHERE till_id = ?', [me.code.length + 3, me.id]);
+    const next = Math.max(counter?.last_no ?? 0, synced.n ?? 0, me.lastReturnNo) + 1;
+    if (counter) await tx.execute("UPDATE till_counter SET last_no = ? WHERE id = 'return'", [next]);
+    else await tx.execute("INSERT INTO till_counter (id, last_no) VALUES ('return', ?)", [next]);
+    const returnNo = `${me.code}-R${String(next).padStart(6, '0')}`;
+    const lines = [];
+    for (const p of picks) {
+      // read again here, so a second press cannot take the same goods back twice
+      const { n } = await tx.get<{ n: number }>('SELECT coalesce(sum(qty), 0) AS n FROM sale_return_line WHERE sale_line_id = ?', [p.line.id]);
+      lines.push({ id: uuidv7(), return_id: id, sale_line_id: p.line.id, qty: p.qty, restock: p.restock, ...refundFor(p.line, n, p.qty) });
+    }
+    const refund = lines.reduce((s, l) => s + l.amount_pesewas, 0);
+    await insert(tx, 'sale_return', { id, till_id: me.id, sale_id: saleId, return_no: returnNo, reason, refund_pesewas: refund,
+      staff_id: by.staffId, shift_id: by.shiftId, approved_by: by.approvedBy, device_time: at });
+    for (const l of lines) await insert(tx, 'sale_return_line', l);
+    return { returnNo, refund, at };
+  });
+}
+
+/** A delivery, write-off or count: one record and its lines, sent together. */
+export async function saveStock(kind: 'delivery' | 'writeoff' | 'count', staffId: string, lines: { product_id: string; qty: number; expires?: string | null }[],
+  extra: { supplier?: string; note_no?: string; reason?: string } = {}) {
+  const id = uuidv7();
+  await db.writeTransaction(async tx => {
+    await insert(tx, 'stock_doc', { id, kind, till_id: till!.id, staff_id: staffId, device_time: now(), supplier: '', note_no: '', reason: '', ...extra });
+    for (const l of lines) await insert(tx, 'stock_doc_line', { id: uuidv7(), doc_id: id, product_id: l.product_id, qty: l.qty, expires: l.expires ?? null });
+  });
+}
+
 /** Column names come from our own code, never from input. */
-function insert(tx: { execute: (sql: string, values: unknown[]) => Promise<unknown> }, table: 'sale' | 'sale_line' | 'payment' | 'shift' | 'cash_movement' | 'shift_close' | 'till_event', row: Record<string, string | number | boolean | null>) {
+function insert(tx: { execute: (sql: string, values: unknown[]) => Promise<unknown> }, table: 'sale' | 'sale_line' | 'payment' | 'shift' | 'cash_movement' | 'shift_close' | 'till_event' | 'sale_return' | 'sale_return_line' | 'stock_doc' | 'stock_doc_line', row: Record<string, string | number | boolean | null>) {
   const columns = Object.keys(row);
   return tx.execute(`INSERT INTO ${table} (${columns.join()}) VALUES (${columns.map(() => '?').join()})`,
     Object.values(row).map(v => (typeof v === 'boolean' ? Number(v) : v)));

@@ -8,7 +8,7 @@ streams:
       - SELECT id, name, tin, vat_registered, prices_include_tax FROM business WHERE id = auth.parameter('business_id')
       - SELECT id, tax_class, code, bps, starts_on FROM tax_rate
       - SELECT id, code, name FROM branch WHERE business_id = auth.parameter('business_id')
-      - SELECT id, name, price_pesewas, tax_class, category, photo, unit_name, barcode, active FROM product WHERE business_id = auth.parameter('business_id')
+      - SELECT id, name, price_pesewas, tax_class, category, photo, unit_name, barcode, active, low_at FROM product WHERE business_id = auth.parameter('business_id')
       - SELECT id, product_id, name, pieces, price_pesewas, barcode, active FROM product_size WHERE business_id = auth.parameter('business_id')
       - SELECT id, sale_id, method, amount_pesewas FROM payment WHERE business_id = auth.parameter('business_id')
       - SELECT id, till_id, receipt_no, device_time, total_pesewas, base_pesewas, discount_pesewas, nhil_pesewas, getfund_pesewas, vat_pesewas, vat_registered, prices_include_tax, staff_id, shift_id, approved_by FROM sale WHERE business_id = auth.parameter('business_id')
@@ -18,3 +18,8 @@ streams:
       - SELECT id, till_id, staff_id, float_pesewas, device_time FROM shift WHERE business_id = auth.parameter('business_id')
       - SELECT id, shift_id, staff_id, direction, amount_pesewas, reason, device_time FROM cash_movement WHERE business_id = auth.parameter('business_id')
       - SELECT id, shift_id, closed_by, counted_pesewas, expected_pesewas, note, device_time FROM shift_close WHERE business_id = auth.parameter('business_id')
+      - SELECT id, till_id, sale_id, return_no, reason, refund_pesewas, staff_id, shift_id, approved_by, device_time FROM sale_return WHERE business_id = auth.parameter('business_id')
+      - SELECT id, return_id, sale_line_id, qty, restock, amount_pesewas, base_pesewas, nhil_pesewas, getfund_pesewas, vat_pesewas FROM sale_return_line WHERE business_id = auth.parameter('business_id')
+      - SELECT id, product_id, qty, kind FROM stock_movement WHERE business_id = auth.parameter('business_id')
+      - SELECT id, kind, till_id, staff_id, device_time FROM stock_doc WHERE business_id = auth.parameter('business_id')
+      - SELECT id, doc_id, decision FROM stock_count_decision WHERE business_id = auth.parameter('business_id')

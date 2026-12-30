@@ -1,13 +1,13 @@
 // Everything the screen reads from the till's own database, refreshed when it changes.
 import { useEffect, useState } from 'react';
-import { sellsAtTill, type Role } from '@counter/domain';
+import type { Role } from '@counter/domain';
 import { connect, db, loadTill, queueLength, shop, till, type Shift, type Till } from '../db.ts';
 import { keepPhotos } from './photo.tsx';
 
 export type Size = { id: string; product_id: string; name: string; pieces: number; price_pesewas: number; barcode: string | null };
 export type Product = {
   id: string; name: string; price_pesewas: number; tax_class: 'standard' | 'exempt' | 'zero'; category: string | null; photo: string | null;
-  unit_name: string | null; barcode: string | null; sizes: Size[];
+  unit_name: string | null; barcode: string | null; low_at: number | null; sizes: Size[];
 };
 export type Person = { id: string; name: string; role: Role; pin_hash: string };
 export type Shop = NonNullable<Awaited<ReturnType<typeof shop>>>;
@@ -33,7 +33,7 @@ async function read(): Promise<State> {
   const sizes = await db.getAll<Size>('SELECT * FROM product_size WHERE active = 1 ORDER BY pieces, name');
   const products = (await db.getAll<Product>('SELECT * FROM product WHERE coalesce(active, 1) = 1 ORDER BY name'))
     .map(p => ({ ...p, sizes: sizes.filter(s => s.product_id === p.id) }));
-  const people = (await db.getAll<Person>('SELECT * FROM staff WHERE active = 1 ORDER BY name')).filter(p => sellsAtTill(p.role));
+  const people = (await db.getAll<Person>('SELECT * FROM staff WHERE active = 1 ORDER BY name'));
   const shift = await db.getOptional<Shift>(
     'SELECT * FROM shift s WHERE till_id = ? AND NOT EXISTS (SELECT 1 FROM shift_close c WHERE c.shift_id = s.id) ORDER BY device_time DESC LIMIT 1', [till?.id ?? '']);
   return { people, shift, till: till && { ...till }, shop: await shop(), branch: branch?.name ?? '', products, sync: { state, text }, refused };
@@ -55,7 +55,7 @@ export function useTill() {
     }
     const stop = new AbortController();
     db.onChangeWithCallback({ onChange: () => void refresh() },
-      { tables: ['product', 'product_size', 'business', 'branch', 'tax_rate', 'sale', 'rejected_write', 'staff', 'shift', 'shift_close', 'device', 'ps_crud'], rawTableNames: true, throttleMs: 100, signal: stop.signal } as any);
+      { tables: ['product', 'product_size', 'business', 'branch', 'tax_rate', 'sale', 'rejected_write', 'staff', 'shift', 'shift_close', 'sale_return', 'stock_movement', 'stock_count_decision', 'device', 'ps_crud'], rawTableNames: true, throttleMs: 100, signal: stop.signal } as any);
     const unlisten = db.registerListener({ statusChanged: () => void refresh() });
     void refresh().then(() => { if (till && !till.revoked) void connect(); });
     return () => { gone = true; stop.abort(); unlisten(); };

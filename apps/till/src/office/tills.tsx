@@ -16,6 +16,7 @@ function explain(f: Flag) {
   if (f.reason.includes('VAT settings')) return 'The till’s VAT setting was not the same as your shop’s.';
   if (f.reason === 'nobody was signed in') return 'Sold with nobody signed in.';
   if (f.reason.startsWith('discount without')) return 'A discount was given without a manager’s approval.';
+  if (f.reason.startsWith('return without')) return 'Goods were taken back without a manager’s approval.';
   return f.reason;
 }
 
