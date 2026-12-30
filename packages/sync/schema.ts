@@ -13,7 +13,14 @@ export const schema = new Schema({
     total_pesewas: column.integer, base_pesewas: column.integer, discount_pesewas: column.integer,
     nhil_pesewas: column.integer, getfund_pesewas: column.integer, vat_pesewas: column.integer,
     vat_registered: column.integer, prices_include_tax: column.integer,
+    staff_id: column.text, shift_id: column.text, approved_by: column.text,
   }),
+  staff: new Table({ name: column.text, role: column.text, pin_hash: column.text, active: column.integer }),
+  shift: new Table({ till_id: column.text, staff_id: column.text, float_pesewas: column.integer, device_time: column.text }),
+  cash_movement: new Table({ shift_id: column.text, staff_id: column.text, direction: column.text, amount_pesewas: column.integer, reason: column.text, device_time: column.text }),
+  shift_close: new Table({ shift_id: column.text, closed_by: column.text, counted_pesewas: column.integer, expected_pesewas: column.integer, note: column.text, device_time: column.text }),
+  // sent, never sent back
+  till_event: new Table({ till_id: column.text, kind: column.text, staff_id: column.text, by_staff_id: column.text, amount_pesewas: column.integer, device_time: column.text }),
   sale_line: new Table({
     sale_id: column.text, line_no: column.integer, product_id: column.text, size_id: column.text, pieces: column.integer, name: column.text, tax_class: column.text,
     qty: column.integer, unit_price_pesewas: column.integer, line_discount_pesewas: column.integer,

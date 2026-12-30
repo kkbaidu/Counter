@@ -3,15 +3,17 @@ import '@phosphor-icons/web/bold';
 import '@phosphor-icons/web/duotone';
 import '../base.css';
 import './sell.css';
+import '../staff.css';
+import { CashDialog, CloseShift, Gate, PinCheck } from './staff.tsx';
 import { priceSale } from '@counter/domain';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { registerSW } from 'virtual:pwa-register';
-import { completeSale, db, enrol, loadTill, queueLength } from '../db.ts';
+import { completeSale, db, enrol, loadTill, logEvent, queueLength, type SoldBy } from '../db.ts';
 import { Dialog, Icon, Note, useEnter } from '../ui.tsx';
 import { money, Pay, Receipt, taxRows, type Done, type Line } from './pay.tsx';
 import { Photo } from './photo.tsx';
-import { useTill, type Product, type Size, type State } from './use-till.ts';
+import { Update } from './update.tsx';
+import { useTill, type Person, type Product, type Size, type State } from './use-till.ts';
 
 /** One cart line: a product as a single piece, or in one of its sizes. */
 function lineOf(p: Product, size?: Size, qty = 1): Line {
@@ -62,9 +64,17 @@ function Unit({ line, product, onPick }: { line: Line; product?: Product; onPick
     <option value="">{product.unit_name || 'Each'}</option>{product.sizes.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select>;
 }
 
-function Sell({ state }: { state: State }) {
-  const { products, shop, till } = state;
-  const [cart, setCart] = useState<Line[]>([]);
+const DISCOUNT_BPS = 500; // the one discount offered so far: 5%
+
+type Cart = [Line[], (next: Line[] | ((c: Line[]) => Line[])) => void];
+
+/** `me` is who is signed in, or null for a shop with no staff added. */
+function Sell({ state, me, cart: [cart, setCart], active }: { state: State; me: Person | null; cart: Cart; active: boolean }) {
+  const { products, shop, till, shift } = state;
+  // an approval is for the cart as it was: any change to the cart takes it away
+  const [approval, setApproval] = useState<{ by: Person; cart: Line[] } | null>(null);
+  const approved = approval && approval.cart === cart ? approval.by : null;
+  const [approving, setApproving] = useState(false);
   const [held, setHeld] = useState<Line[]>(() => (JSON.parse(localStorage.getItem(HELD) ?? '[]') as Line[]).map(l => ({ ...l, key: l.key ?? l.product_id })));
   const [category, setCategory] = useState('All');
   const [find, setFind] = useState('');
@@ -76,7 +86,8 @@ function Sell({ state }: { state: State }) {
 
   const matches = products.filter(p => (category === 'All' || p.category === category) && (p.name.toLowerCase().includes(find.trim().toLowerCase()) || [p.barcode, ...p.sizes.map(s => s.barcode)].includes(find.trim())));
   const categories = [...new Set(products.map(p => p.category).filter((c): c is string => !!c))].sort();
-  const priced = cart.length && shop ? priceSale({ ...shop, lines: cart, date: new Date().toISOString().slice(0, 10) }) : null;
+  const priced = cart.length && shop ? priceSale({ ...shop, lines: cart, date: new Date().toISOString().slice(0, 10), discount: approved ? { percent_bps: DISCOUNT_BPS } : undefined }) : null;
+  const by: SoldBy = me ? { staffId: me.id, shiftId: shift?.id, name: me.name, approvedBy: approved?.id, discountBps: approved ? DISCOUNT_BPS : 0 } : {};
   const total = priced?.total_pesewas ?? 0;
   const items = cart.reduce((n, l) => n + l.qty, 0);
   const canSell = !!till && !till.revoked && !!priced;
@@ -106,14 +117,15 @@ function Sell({ state }: { state: State }) {
 
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
+      if (!active) return;
       if (e.key === 'F2') { e.preventDefault(); search.current?.focus(); }
       if (e.key === 'F8' && canSell && !dialog && !done) { e.preventDefault(); setDialog('pay'); }
     };
     addEventListener('keydown', keys);
     return () => removeEventListener('keydown', keys);
-  }, [canSell, dialog, done]);
+  }, [canSell, dialog, done, active]);
 
-  return <div className="sell">
+  return <div className="sell" hidden={!active}>
     <section className="shelf" aria-label="Products">
       <div className="find"><Icon name="magnifying-glass" />
         <label className="sr" htmlFor="find">Search products</label>
@@ -150,17 +162,22 @@ function Sell({ state }: { state: State }) {
       <div className="foot">
         {priced && priced.taxes.length > 0 && <div>{taxRows(priced, shop!, new Date().toISOString().slice(0, 10)).map(([k, v]) =>
           <div className="sum small muted" key={k}><span>{k}</span><span>{money(v)}</span></div>)}</div>}
+        {approved && priced && <div className="sum small"><span>Discount, approved by {approved.name}</span><span>−{money(priced.discount_pesewas)}</span></div>}
         <div className="total"><span className="muted">Total<br /><span className="small">{items} item{items === 1 ? '' : 's'}</span></span><strong id="total">{money(total)}</strong></div>
+        {me && <button className="discount" disabled={!canSell || !!approved} onClick={() => setApproving(true)}><Icon name="percent" />Discount</button>}
         <button className="primary charge" disabled={!canSell} onClick={() => setDialog('pay')}>Take payment<Icon name="arrow-right" bold /></button>
       </div>
     </aside>
 
-    {dialog === 'pay' && priced && <Pay lines={cart} priced={priced} onClose={() => setDialog(null)}
+    {dialog === 'pay' && priced && <Pay lines={cart} priced={priced} by={by} onClose={() => setDialog(null)}
       onPaid={d => { setDialog(null); setCart([]); setOpen(false); setDone(d); }} />}
     {dialog === 'clear' && <Dialog title="Clear this sale?" onClose={() => setDialog(null)}>
       <p>All items will be removed.</p>
-      <div className="row"><button onClick={() => setDialog(null)}>Keep sale</button><button className="primary" onClick={() => { setCart([]); setDialog(null); setOpen(false); }}>Clear sale</button></div>
+      <div className="row"><button onClick={() => setDialog(null)}>Keep sale</button><button className="primary" onClick={() => { if (me) void logEvent('sale_cleared', me.id, null, total); setCart([]); setDialog(null); setOpen(false); }}>Clear sale</button></div>
     </Dialog>}
+    {approving && me && priced && <PinCheck title="Manager approval" people={state.people.filter(p => p.role === 'manager')}
+      intro={`${DISCOUNT_BPS / 100}% off this sale. It goes in the activity log.`} onClose={() => setApproving(false)}
+      onRight={manager => { setApproving(false); setApproval({ by: manager, cart }); void logEvent('discount', me.id, manager.id, Math.round(priced.gross_pesewas * DISCOUNT_BPS / 10_000)); }} />}
     {done && <Receipt done={done} branch={state.branch} offline={state.sync.state === 'offline'} onClose={() => setDone(null)} />}
   </div>;
 }
@@ -174,34 +191,55 @@ function App() {
   useEffect(() => { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; }, [dark]);
   // ask the browser not to evict the database, and say so if it refuses
   useEffect(() => { void (async () => setMayClear(!(await navigator.storage.persisted()) && !(await navigator.storage.persist())))(); }, []);
+  // who is signed in is not remembered, so a restarted till is a locked till
+  const [meId, setMe] = useState<string | null>(null);
+  const [view, setView] = useState<'sell' | 'cash' | 'count'>('sell');
+  const [justClosed, setJustClosed] = useState(false);
+  const cart = useState<Line[]>([]);
   if (!state) return <p className="empty">Opening…</p>;
-  const { till, shop, sync } = state;
+  const { till, shop, sync, shift } = state;
+  const staffOn = !!till && !till.revoked && state.people.length > 0;
+  const me = staffOn ? state.people.find(p => p.id === meId) ?? null : null;
+  const lock = () => { setMe(null); setView('sell'); };
+  if (justClosed) return <Dialog title="Shift closed" onClose={() => { setJustClosed(false); cart[1]([]); lock(); }}>
+    <p>The count and any note go to the owner.</p><button className="primary charge" data-focus onClick={() => { setJustClosed(false); cart[1]([]); lock(); }}>Done</button></Dialog>;
+  // nobody sells until they are signed in, with their own drawer open
+  const own = !!me && shift?.staff_id === me.id;
+  if (staffOn && !(own || me && shift && view === 'count')) {
+    return <Gate state={state} selling={cart[0].length > 0} me={me} branch={state.branch} onSignIn={p => setMe(p.id)} onBack={lock} onCloseOther={() => setView('count')} />;
+  }
 
   return <div className="shell">
     <nav className="nav" aria-label="Screens">
       <span className="logo" aria-hidden="true"><Icon name="storefront" bold /></span>
-      <a aria-current="page"><Icon name="basket" />Sell</a>
+      <button aria-current={view === 'count' ? undefined : 'page'} onClick={() => setView('sell')}><Icon name="basket" />Sell</button>
+      {me && own && <><button onClick={() => setView('cash')}><Icon name="money" />Drawer</button>
+        <button aria-current={view === 'count' ? 'page' : undefined} onClick={() => setView('count')}><Icon name="flag-checkered" />Close</button></>}
     </nav>
     <div className="stage">
       <header className="top">
         <div className="who"><b>{shop?.name ?? 'Counter'}</b><span className="muted small hide">{[state.branch, till?.code].filter(Boolean).join(' · ')}</span></div>
         <div id="sync" className="sync" data-state={sync.state} role="status"><Icon name={ICONS[sync.state]} /><span>{sync.text}</span></div>
+        {me && <><span className="cashier"><span className="face small" aria-hidden="true">{me.name[0]}</span><span className="hide">{me.name}</span></span>
+          <button className="round" aria-label="Lock the till" title="Lock the till" onClick={lock}><Icon name="lock-simple" /></button></>}
         <button className="round" aria-label="Switch light or dark" onClick={() => { localStorage.setItem('theme', dark ? 'light' : 'dark'); setDark(!dark); }}><Icon name={dark ? 'sun' : 'moon'} /></button>
       </header>
       <main className="body">
         <div className="banners">
+          <Update selling={cart[0].length > 0} />
           {mayClear && till && <Note kind="warn" icon="warning">This browser may clear unsynced sales if it runs low on space. Install the app and sync often.</Note>}
           {state.refused.length > 0 && <div className="note bad" role="alert"><Icon name="warning" />
-            <ul id="problems">{state.refused.map(r => <li key={r.receipt_no}>{r.receipt_no}: {r.reason}</li>)}</ul></div>}
+            <ul id="problems">{state.refused.map(r => <li key={`${r.receipt_no} ${r.reason}`}>{r.receipt_no ?? 'A drawer record'}: {r.reason}</li>)}</ul></div>}
           {till?.revoked && <Enrol />}
         </div>
-        {till ? <Sell state={state} /> : <Enrol />}
+        {!till ? <Enrol /> : (!me || own) && <Sell state={state} me={me} cart={cart} active={view !== 'count'} />}
+        {view === 'count' && me && shift && <CloseShift shift={shift} me={me} offline={sync.state === 'offline'} onClosed={() => setJustClosed(true)} />}
+        {view === 'cash' && me && shift && <CashDialog shift={shift} me={me} onClose={() => setView('sell')} />}
       </main>
     </div>
   </div>;
 }
 
-registerSW({ immediate: true });
 await db.init();
 await loadTill();
 createRoot(document.getElementById('app')!).render(<App />);

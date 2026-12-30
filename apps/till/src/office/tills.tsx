@@ -14,6 +14,8 @@ function explain(f: Flag) {
   if (f.reason.includes('tax class differs')) return `${f.item} sold as ${TAX[f.soldClass!]}. It is set to ${TAX[f.itsClass!]}.`;
   if (f.reason.includes('earlier rate')) return 'Taxed at an older tax rate.';
   if (f.reason.includes('VAT settings')) return 'The till’s VAT setting was not the same as your shop’s.';
+  if (f.reason === 'nobody was signed in') return 'Sold with nobody signed in.';
+  if (f.reason.startsWith('discount without')) return 'A discount was given without a manager’s approval.';
   return f.reason;
 }
 

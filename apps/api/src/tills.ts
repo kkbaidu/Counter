@@ -1,5 +1,6 @@
 // Enrolling tills, turning them off, and the short token an enrolled till works with.
 import { productRoutes } from './products.ts';
+import { staffRoutes } from './staff.ts';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { jwtVerify, SignJWT } from 'jose';
 import type pg from 'pg';
@@ -126,6 +127,7 @@ export function ownerRoutes(pools: Pools, auth: ReturnType<typeof makeAuth>) {
   });
 
   productRoutes(routes, pools, ownerOnly);
+  staffRoutes(routes, pools, ownerOnly);
   return routes;
 }
 

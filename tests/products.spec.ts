@@ -1,26 +1,10 @@
 // The owner adds what the shop sells, and the till sells it (approved mock-up, pos-brief/mockups/products.html).
 import type { APIRequestContext, Page } from '@playwright/test';
 import { uuidv7 } from 'uuidv7';
-import { API, APP, SHOP, expect, makeOwner, test, totp } from './harness.ts';
+import { API, SHOP, expect, makeOwner, ownerSignIn, test, totp } from './harness.ts';
 
 async function signIn(page: Page) {
-  const owner = await makeOwner(SHOP);
-  const press = async (name: string) => {
-    for (;;) {
-      const answered = page.waitForResponse(r => r.url().includes('/api/auth/') && r.request().method() === 'POST');
-      await page.getByRole('button', { name, exact: true }).click();
-      const res = await answered;
-      if (res.status() !== 429) return;
-      await page.waitForTimeout(1000 * Number(res.headers()['x-retry-after'] ?? 10));
-    }
-  };
-  await page.goto(`${APP}/office.html#products`);
-  await page.getByLabel('Email').fill(owner.email);
-  await page.getByLabel('Password', { exact: true }).fill(owner.password);
-  await press('Sign in');
-  await page.getByLabel('6-digit code').fill(totp((await page.locator('.key').innerText()).replace(/\s/g, '')));
-  await press('Turn on');
-  await page.getByRole('button', { name: 'I’ve saved them' }).click();
+  await ownerSignIn(page, '#products');
   await expect(page.getByRole('heading', { name: /^Products/ })).toBeVisible();
 }
 // a small green PNG

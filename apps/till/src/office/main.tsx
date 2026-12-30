@@ -9,6 +9,8 @@ import { call, NO_NET, Unreachable, type Business } from './api.ts';
 import { Code, Door, Setup, SignIn } from './door.tsx';
 import { Catalogue } from './catalogue.tsx';
 import './products.css';
+import '../staff.css';
+import { Activity, Shifts, Staff } from './staff.tsx';
 import { Tills } from './tills.tsx';
 import { Icon, Note } from '../ui.tsx';
 
@@ -25,12 +27,13 @@ function Shop({ business, name, dark, onTheme, onSignOut }: { business: Business
     addEventListener('hashchange', changed);
     return () => removeEventListener('hashchange', changed);
   }, []);
-  const products = hash === '#products';
+  const PAGES = [['#tills', 'devices', 'Tills'], ['#products', 'package', 'Products'], ['#staff', 'users', 'Staff'], ['#shifts', 'money', 'Shifts'], ['#activity', 'list-checks', 'Activity']] as const;
+  const page = PAGES.find(p => p[0] === hash)?.[0] ?? '#tills';
+  const view = { businessId: business.id, onSignOut };
   return <div className="shell">
     <nav className="nav" aria-label="Screens">
       <span className="logo" aria-hidden="true"><Icon name="storefront" bold /></span>
-      <a href="#tills" aria-current={products ? undefined : 'page'}><Icon name="devices" />Tills</a>
-      <a href="#products" aria-current={products ? 'page' : undefined}><Icon name="package" />Products</a>
+      {PAGES.map(([to, icon, label]) => <a key={to} href={to} aria-current={to === page ? 'page' : undefined}><Icon name={icon} />{label}</a>)}
       <span className="avatar" title={`Signed in: ${name}`}>{name.slice(0, 1).toUpperCase()}</span>
     </nav>
     <div className="stage">
@@ -40,7 +43,8 @@ function Shop({ business, name, dark, onTheme, onSignOut }: { business: Business
         <button className="round" aria-label="Sign out" title="Sign out" onClick={onSignOut}><Icon name="sign-out" /></button>
       </header>
       <main><div className="page">
-        {products ? <Catalogue businessId={business.id} onSignOut={onSignOut} /> : <Tills business={business} onSignOut={onSignOut} />}
+        {page === '#products' ? <Catalogue {...view} /> : page === '#staff' ? <Staff {...view} /> : page === '#shifts' ? <Shifts {...view} />
+          : page === '#activity' ? <Activity {...view} /> : <Tills business={business} onSignOut={onSignOut} />}
       </div></main>
     </div>
   </div>;

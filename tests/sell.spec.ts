@@ -21,6 +21,15 @@ test('cash is taken, change is given, and the receipt says so', async ({ net, sq
   const receipt = page.locator('.receipt');
   for (const text of ['Sample Mini Mart', 'Madina', 'MAD-1-000001', '2 × Sugar bread', 'NHIL 2.5%', 'VAT 15%', 'Cash', 'GH₵50.00', 'Change', 'GH₵20.00'])
     await expect(receipt).toContainText(text);
+
+  // the message is handed to WhatsApp for the cashier to choose who gets it; nothing is sent here
+  await page.evaluate(() => { window.open = url => { (window as unknown as { shared: string }).shared = String(url); return null; }; });
+  await page.getByRole('button', { name: 'WhatsApp' }).click();
+  const shared = new URL(await page.evaluate(() => (window as unknown as { shared: string }).shared));
+  expect(shared.origin + shared.pathname).toBe('https://wa.me/');
+  for (const text of ['Sample Mini Mart, Madina', 'MAD-1-000001', '2 × Sugar bread  GH₵30.00', 'VAT 15%', 'Total  GH₵30.00', 'Change  GH₵20.00'])
+    expect(shared.searchParams.get('text')).toContain(text);
+
   await page.getByRole('button', { name: 'New sale' }).click();
   await expect(page.locator('#cart li')).toHaveCount(0);
 

@@ -75,6 +75,15 @@ export const productPhoto = pgTable('product_photo', {
   id: id(), businessId: businessId(), mime: text('mime').notNull(), data: bytes('data').notNull(),
 });
 
+// People who work a till. Never deleted: sales and shifts refer to them.
+export const staff = pgTable('staff', {
+  id: id(), businessId: businessId(), name: text('name').notNull(), role: text('role').notNull(),
+  pinHash: text('pin_hash').notNull(), active: boolean('active').notNull().default(true),
+}, t => [
+  unique().on(t.businessId, t.id), unique().on(t.businessId, t.name),
+  check('staff_role', sql`role IN ('cashier', 'manager', 'stock_keeper')`),
+]);
+
 export const sale = pgTable('sale', {
   id: uuid('id').primaryKey(), // UUIDv7 made on the till: the idempotency key
   businessId: businessId(), branchId: uuid('branch_id').notNull(), tillId: uuid('till_id').notNull(),
@@ -83,6 +92,8 @@ export const sale = pgTable('sale', {
   nhilPesewas: money('nhil_pesewas'), getfundPesewas: money('getfund_pesewas'), vatPesewas: money('vat_pesewas'),
   vatRegistered: boolean('vat_registered').notNull(), pricesIncludeTax: boolean('prices_include_tax').notNull(),
   deviceTime: at('device_time'), receivedAt: at('received_at').defaultNow(),
+  // no foreign keys: a sale that happened is kept, and flagged, whatever it names
+  staffId: uuid('staff_id'), shiftId: uuid('shift_id'), approvedBy: uuid('approved_by'),
 }, t => [
   unique().on(t.businessId, t.receiptNo), unique().on(t.businessId, t.id),
   foreignKey({ columns: [t.businessId, t.branchId], foreignColumns: [branch.businessId, branch.id] }),
@@ -174,3 +185,43 @@ export const auditEvent = pgTable('audit_event', {
   id: id(), businessId: businessId(), userId: text('user_id'), tillId: uuid('till_id'),
   action: text('action').notNull(), at: at('at').defaultNow(),
 });
+
+// The cash drawer, as the till recorded it. Append-only: ids are made on the till.
+export const shift = pgTable('shift', {
+  id: uuid('id').primaryKey(), businessId: businessId(), tillId: uuid('till_id').notNull(), staffId: uuid('staff_id').notNull(),
+  floatPesewas: money('float_pesewas'), deviceTime: at('device_time'),
+}, t => [
+  unique().on(t.businessId, t.id),
+  foreignKey({ columns: [t.businessId, t.tillId], foreignColumns: [till.businessId, till.id] }),
+  foreignKey({ columns: [t.businessId, t.staffId], foreignColumns: [staff.businessId, staff.id] }),
+  check('shift_float', sql`float_pesewas >= 0`),
+]);
+
+export const cashMovement = pgTable('cash_movement', {
+  id: uuid('id').primaryKey(), businessId: businessId(), shiftId: uuid('shift_id').notNull(), staffId: uuid('staff_id').notNull(),
+  direction: text('direction').notNull(), amountPesewas: money('amount_pesewas'), reason: text('reason').notNull(), deviceTime: at('device_time'),
+}, t => [
+  foreignKey({ columns: [t.businessId, t.shiftId], foreignColumns: [shift.businessId, shift.id] }),
+  foreignKey({ columns: [t.businessId, t.staffId], foreignColumns: [staff.businessId, staff.id] }),
+  check('cash_direction', sql`direction IN ('in', 'out')`),
+  check('cash_amount', sql`amount_pesewas > 0`),
+]);
+
+export const shiftClose = pgTable('shift_close', {
+  id: uuid('id').primaryKey(), businessId: businessId(), shiftId: uuid('shift_id').notNull().unique(), closedBy: uuid('closed_by').notNull(),
+  countedPesewas: money('counted_pesewas'), expectedPesewas: money('expected_pesewas'), note: text('note').notNull().default(''), deviceTime: at('device_time'),
+}, t => [
+  foreignKey({ columns: [t.businessId, t.shiftId], foreignColumns: [shift.businessId, shift.id] }),
+  foreignKey({ columns: [t.businessId, t.closedBy], foreignColumns: [staff.businessId, staff.id] }),
+  check('shift_close_not_negative', sql`counted_pesewas >= 0`),
+]);
+
+// Things done at a till that a manager or owner should be able to see.
+export const tillEvent = pgTable('till_event', {
+  id: uuid('id').primaryKey(), businessId: businessId(), tillId: uuid('till_id').notNull(), kind: text('kind').notNull(),
+  staffId: uuid('staff_id').notNull(), byStaffId: uuid('by_staff_id'), amountPesewas: money('amount_pesewas'), deviceTime: at('device_time'),
+}, t => [
+  foreignKey({ columns: [t.businessId, t.tillId], foreignColumns: [till.businessId, till.id] }),
+  foreignKey({ columns: [t.businessId, t.staffId], foreignColumns: [staff.businessId, staff.id] }),
+  check('till_event_kind', sql`kind IN ('discount', 'sale_cleared', 'pin_locked', 'pin_unlocked')`),
+]);

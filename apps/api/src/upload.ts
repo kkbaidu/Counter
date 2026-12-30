@@ -15,18 +15,19 @@ const SALE = ['total_pesewas', 'base_pesewas', 'discount_pesewas', 'nhil_pesewas
 const LINE = ['line_no', 'tax_class', 'qty', 'unit_price_pesewas', 'line_discount_pesewas', 'sale_discount_pesewas',
   'base_pesewas', 'nhil_pesewas', 'getfund_pesewas', 'vat_pesewas', 'line_total_pesewas'] as const;
 
-type Sale = SaleRecord & { id: string; receipt_no: string; device_time: string };
+type Sale = SaleRecord & { id: string; receipt_no: string; device_time: string; staff_id?: string | null; shift_id?: string | null; approved_by?: string | null };
 type Line = LineRecord & { id: string; product_id: string; name: string; size_id: string | null; pieces: number };
 type Paid = Payment & { id: string };
 
 export async function applyTransaction(pool: pg.Pool, who: Who, ops: Op[]): Promise<Result> {
   const sales = ops.filter(o => o.table === 'sale');
   const saleId = sales[0]?.id ?? ops[0]!.id;
+  const drawer = ops.every(o => Object.hasOwn(DRAWER, o.table));
   try {
     return await asBusiness(pool, who.businessId, async db => {
       // two copies of the same upload arriving together queue up here
       await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [who.businessId + saleId]);
-      return write(db, who, ops);
+      return drawer ? record(db, who, ops) : write(db, who, ops);
     });
   } catch (e: any) {
     // Only bad data is rejected. Anything else (database down, a bug) is thrown so the till keeps the sale and retries.
@@ -66,9 +67,10 @@ async function write(db: pg.PoolClient, who: Who, ops: Op[]): Promise<Result> {
   const till = await db.query('SELECT branch_id FROM till WHERE id = $1', [who.tillId]);
   if (!till.rowCount) throw new Rejected('unknown till');
   const inserted = await db.query(
-    `INSERT INTO sale (id, business_id, branch_id, till_id, receipt_no, device_time, ${SALE.join()})
-     VALUES (${params(6 + SALE.length)}) ON CONFLICT (id) DO NOTHING`,
-    [sale.id, who.businessId, till.rows[0].branch_id, who.tillId, sale.receipt_no, sale.device_time, ...SALE.map(k => sale[k])]);
+    `INSERT INTO sale (id, business_id, branch_id, till_id, receipt_no, device_time, staff_id, shift_id, approved_by, ${SALE.join()})
+     VALUES (${params(9 + SALE.length)}) ON CONFLICT (id) DO NOTHING`,
+    [sale.id, who.businessId, till.rows[0].branch_id, who.tillId, sale.receipt_no, sale.device_time,
+      sale.staff_id ?? null, sale.shift_id ?? null, sale.approved_by ?? null, ...SALE.map(k => sale[k])]);
   if (!inserted.rowCount) {
     if (await sameAsStored(db, who, sale, lines, payments)) return { status: 'duplicate' };
     throw new Rejected('a different sale already has this id');
@@ -105,6 +107,30 @@ function checkPaid(sale: Sale, payments: Paid[]) {
   if (!payments.length || owing) throw new Rejected('payment does not cover the sale');
 }
 
+// What a till records about its drawer: the columns it may set, besides its id.
+const DRAWER: Record<string, readonly string[]> = {
+  shift: ['till_id', 'staff_id', 'float_pesewas', 'device_time'],
+  cash_movement: ['shift_id', 'staff_id', 'direction', 'amount_pesewas', 'reason', 'device_time'],
+  shift_close: ['shift_id', 'closed_by', 'counted_pesewas', 'expected_pesewas', 'note', 'device_time'],
+  till_event: ['till_id', 'kind', 'staff_id', 'by_staff_id', 'amount_pesewas', 'device_time'],
+};
+
+async function record(db: pg.PoolClient, who: Who, ops: Op[]): Promise<Result> {
+  let added = 0;
+  for (const o of ops) {
+    if (o.op !== 'PUT') throw new Rejected('a till cannot change or delete records');
+    const columns = DRAWER[o.table]!, data = o.data ?? {};
+    if (columns.includes('till_id') && data.till_id !== who.tillId) throw new Rejected('record belongs to another till');
+    // a shift's money can only be moved or counted by the till that opened it
+    if (columns.includes('shift_id')
+      && !(await db.query('SELECT 1 FROM shift WHERE id = $1 AND till_id = $2', [data.shift_id, who.tillId])).rowCount) throw new Rejected('unknown shift');
+    added += (await db.query(
+      `INSERT INTO ${o.table} (id, business_id, ${columns.join()}) VALUES (${params(2 + columns.length)}) ON CONFLICT (id) DO NOTHING`,
+      [o.id, who.businessId, ...columns.map(k => data[k] ?? null)])).rowCount ?? 0;
+  }
+  return { status: added ? 'applied' : 'duplicate' };
+}
+
 /**
  * Figures that do not add up are refused. A sale that adds up but disagrees with the server's
  * catalogue or rates has still happened (the till may have been offline), so it is kept and
@@ -127,6 +153,13 @@ async function check(db: pg.PoolClient, who: Who, sale: Sale, lines: Line[]): Pr
   const business = (await db.query('SELECT vat_registered, prices_include_tax FROM business WHERE id = $1', [who.businessId])).rows[0];
   if (sale.vat_registered !== business.vat_registered || sale.prices_include_tax !== business.prices_include_tax) {
     flags.push("VAT settings differ from the business's");
+  }
+  // staff sign-in is optional: a shop with nobody added sells as before
+  const people = (await db.query('SELECT id, role, active FROM staff')).rows;
+  if (people.length) {
+    const found = (id: string | null | undefined) => people.find(p => p.id === id);
+    if (!found(sale.staff_id)) flags.push('nobody was signed in');
+    if (sale.discount_pesewas > 0 && found(sale.approved_by)?.role !== 'manager') flags.push('discount without a manager’s approval');
   }
   for (const l of lines) {
     // only this business's products can be found

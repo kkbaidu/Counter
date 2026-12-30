@@ -1,7 +1,7 @@
 // Cash, then the receipt.
 import { ratesOn, toPesewas, type PricedSale } from '@counter/domain';
 import { useState } from 'react';
-import { completeSale, type CartLine } from '../db.ts';
+import { completeSale, type CartLine, type SoldBy } from '../db.ts';
 import { Dialog, Icon, Note } from '../ui.tsx';
 import { Photo } from './photo.tsx';
 import type { Shop } from './use-till.ts';
@@ -22,8 +22,8 @@ export function taxRows(priced: PricedSale, shop: Shop, date: string): [string, 
   })];
 }
 
-export function Pay({ lines, priced, onPaid, onClose }:
-  { lines: Line[]; priced: PricedSale; onPaid: (done: Done) => void; onClose: () => void }) {
+export function Pay({ lines, priced, by, onPaid, onClose }:
+  { lines: Line[]; priced: PricedSale; by: SoldBy; onPaid: (done: Done) => void; onClose: () => void }) {
   const total = priced.total_pesewas;
   const [typed, setTyped] = useState((total / 100).toFixed(2));
   const [fresh, setFresh] = useState(true); // the first key replaces the suggested amount
@@ -44,7 +44,7 @@ export function Pay({ lines, priced, onPaid, onClose }:
     setSaving(true);
     try {
       // the sale leaves the screen only after it is committed to this till's database
-      onPaid({ ...(await completeSale(lines, cash)), lines, priced });
+      onPaid({ ...(await completeSale(lines, cash, by)), lines, priced });
     } catch (e) {
       setProblem(`Sale not saved: ${e instanceof Error ? e.message : e}`);
       setSaving(false);
@@ -54,7 +54,8 @@ export function Pay({ lines, priced, onPaid, onClose }:
     <div className="pay">
       <section className="order"><h2>Order</h2>
         <div className="items">{lines.map(l => <div className="item" key={l.key}><Photo src={l.photo} />
-          <span>{l.name}<br /><span className="muted small">{l.qty} × {money(l.unit_price_pesewas)}</span></span><b>{money(l.qty * l.unit_price_pesewas)}</b></div>)}</div>
+          <span>{l.name}<br /><span className="muted small">{l.qty} × {money(l.unit_price_pesewas)}</span></span><b>{money(l.qty * l.unit_price_pesewas)}</b></div>)}
+          {priced.discount_pesewas > 0 && <div className="sum"><span>Discount</span><span>−{money(priced.discount_pesewas)}</span></div>}</div>
         <div className="dueblock"><p className="muted">Amount due</p><p className="due">{money(total)}</p></div></section>
       <form className="stack" onSubmit={e => { e.preventDefault(); void complete(); }}>
         <label className="f"><span className="sr">Cash received</span>
@@ -74,19 +75,32 @@ export function Receipt({ done, branch, offline, onClose }: { done: Done; branch
   const { settings, sale, priced } = done;
   const when = new Date(done.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   const row = (label: string, value: string, strong = false) => <div className={`sum ${strong ? 'strong' : ''}`} key={label}><span>{label}</span><span>{value}</span></div>;
+  const heading = `${settings.name}${branch && `, ${branch}`}`;
+  const tin = settings.vat_registered && settings.tin ? `TIN ${settings.tin}` : '';
+  const items = done.lines.map(l => [`${l.qty} × ${l.name}`, money(l.qty * l.unit_price_pesewas), l.key] as const);
+  const taxes = taxRows(priced, settings, done.at.slice(0, 10)).map(([k, v]) => [k, money(v)] as const);
+  const off = sale.discount_pesewas ? [['Discount', `−${money(sale.discount_pesewas)}`] as const] : [];
+  const sums = [['Total', money(sale.total_pesewas)], ['Cash', money(done.cash)], ['Change', money(done.change)]] as const;
+  /** Opens WhatsApp with the receipt typed out; the cashier picks who gets it and presses send. */
+  function share() {
+    const text = [heading, tin, `Receipt ${done.receipt}, ${when}`, done.servedBy && `Served by ${done.servedBy}`, '',
+      ...items.map(([name, amount]) => `${name}  ${amount}`), '',
+      ...[...off, ...taxes, ...sums].map(([k, v]) => `${k}  ${v}`)].filter((line, i, all) => line || (i > 1 && all[i - 1] !== '')).join('\n');
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+  }
   return <Dialog title="Sale complete" onClose={onClose}>
     <div className="center stack"><div className="tick"><Icon name="check" bold /></div>
       <p className="due">{money(sale.total_pesewas)}</p><p className="muted">{done.change ? `Change ${money(done.change)}` : 'Paid exactly'}</p></div>
     {offline && <Note kind="warn" icon="cloud-slash">Saved on this till. It will sync when the internet returns.</Note>}
-    <div className="receipt"><b>{settings.name}{branch && `, ${branch}`}</b>
-      {settings.vat_registered && settings.tin && <span>TIN {settings.tin}</span>}
-      <span className="muted">Receipt {done.receipt} · {when}</span><hr />
-      {done.lines.map(l => <div className="sum" key={l.key}><span>{l.qty} × {l.name}</span><span>{money(l.qty * l.unit_price_pesewas)}</span></div>)}<hr />
-      {taxRows(priced, settings, done.at.slice(0, 10)).map(([k, v]) => row(k, money(v)))}
-      {row('Total', money(sale.total_pesewas), true)}
-      {row('Cash', money(done.cash))}
-      {row('Change', money(done.change))}</div>
-    <div className="row"><button onClick={() => window.print()}><Icon name="printer" />Print</button></div>
+    <div className="receipt"><b>{heading}</b>
+      {tin && <span>{tin}</span>}
+      <span className="muted">Receipt {done.receipt} · {when}</span>
+      {done.servedBy && <span className="muted">Served by {done.servedBy}</span>}<hr />
+      {items.map(([name, amount, key]) => <div className="sum" key={key}><span>{name}</span><span>{amount}</span></div>)}<hr />
+      {[...off, ...taxes].map(([k, v]) => row(k, v))}
+      {row('Total', sums[0][1], true)}
+      {sums.slice(1).map(([k, v]) => row(k, v))}</div>
+    <div className="row"><button onClick={() => window.print()}><Icon name="printer" />Print</button><button onClick={share}><Icon name="whatsapp-logo" />WhatsApp</button></div>
     <button className="primary charge" data-focus onClick={onClose}>New sale</button>
   </Dialog>;
 }

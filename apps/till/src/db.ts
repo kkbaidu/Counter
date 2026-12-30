@@ -95,7 +95,7 @@ export async function shop(from: Reader = db) {
  * Saves the sale and its cash on this till in one local transaction. Never waits for the network.
  * With no amount given, the customer paid exactly.
  */
-export async function completeSale(lines: CartLine[], cashPesewas?: number) {
+export async function completeSale(lines: CartLine[], cashPesewas?: number, by: SoldBy = {}) {
   const me = till;
   if (!me || me.revoked) throw new Error('this till is not enrolled');
   const id = uuidv7();
@@ -111,21 +111,43 @@ export async function completeSale(lines: CartLine[], cashPesewas?: number) {
     const settings = await shop(tx);
     if (!settings) throw new Error('this till has not downloaded the shop yet');
     const now = new Date().toISOString();
-    const { sale, lines: figures } = recordSale({ ...settings, lines, date: now.slice(0, 10) });
+    const { sale, lines: figures } = recordSale({ ...settings, lines, date: now.slice(0, 10), discount: by.discountBps ? { percent_bps: by.discountBps } : undefined });
     const cash = cashPesewas ?? sale.total_pesewas;
     const { owing_pesewas, change_pesewas } = settle(sale.total_pesewas, [{ method: 'cash', amount_pesewas: cash }]);
     if (owing_pesewas) throw new Error('the cash does not cover the sale');
-    await insert(tx, 'sale', { id, till_id: me.id, receipt_no: receipt, device_time: now, ...sale });
+    await insert(tx, 'sale', { id, till_id: me.id, receipt_no: receipt, device_time: now, staff_id: by.staffId ?? null, shift_id: by.shiftId ?? null, approved_by: by.approvedBy ?? null, ...sale });
     for (const [i, l] of figures.entries()) {
       await insert(tx, 'sale_line', { id: uuidv7(), sale_id: id, product_id: lines[i]!.product_id, size_id: lines[i]!.size_id ?? null, pieces: lines[i]!.pieces ?? 1, name: lines[i]!.name, ...l });
     }
     await insert(tx, 'payment', { id: uuidv7(), sale_id: id, method: 'cash', amount_pesewas: cash });
-    return { id, receipt, at: now, sale, settings, cash, change: change_pesewas };
+    return { id, receipt, at: now, sale, settings, cash, change: change_pesewas, servedBy: by.name ?? '' };
   });
 }
 
+export type SoldBy = { staffId?: string; shiftId?: string; approvedBy?: string; discountBps?: number; name?: string };
+export type Shift = { id: string; staff_id: string; float_pesewas: number; device_time: string };
+
+// Drawer records. Each is one upload of its own, in the order it happened.
+const now = () => new Date().toISOString();
+export const openShift = (staffId: string, float: number) =>
+  insert(db, 'shift', { id: uuidv7(), till_id: till!.id, staff_id: staffId, float_pesewas: float, device_time: now() });
+export const moveCash = (shiftId: string, staffId: string, direction: 'in' | 'out', amount: number, reason: string) =>
+  insert(db, 'cash_movement', { id: uuidv7(), shift_id: shiftId, staff_id: staffId, direction, amount_pesewas: amount, reason, device_time: now() });
+export const closeShift = (shiftId: string, closedBy: string, counted: number, expected: number, note: string) =>
+  insert(db, 'shift_close', { id: uuidv7(), shift_id: shiftId, closed_by: closedBy, counted_pesewas: counted, expected_pesewas: expected, note, device_time: now() });
+export const logEvent = (kind: 'discount' | 'sale_cleared' | 'pin_locked' | 'pin_unlocked', staffId: string, byStaffId: string | null, amount: number) =>
+  insert(db, 'till_event', { id: uuidv7(), till_id: till!.id, kind, staff_id: staffId, by_staff_id: byStaffId, amount_pesewas: amount, device_time: now() });
+
+/** What this till knows went through a shift's drawer. */
+export async function drawer(shift: Shift) {
+  const sales = await db.getAll<{ total: number }>('SELECT total_pesewas AS total FROM sale WHERE shift_id = ?', [shift.id]);
+  const moves = await db.getAll<{ direction: 'in' | 'out'; amount_pesewas: number; reason: string }>(
+    'SELECT direction, amount_pesewas, reason FROM cash_movement WHERE shift_id = ? ORDER BY device_time', [shift.id]);
+  return { float: shift.float_pesewas, sales: sales.map(s => s.total), moves };
+}
+
 /** Column names come from our own code, never from input. */
-function insert(tx: { execute: (sql: string, values: unknown[]) => Promise<unknown> }, table: 'sale' | 'sale_line' | 'payment', row: Record<string, string | number | boolean | null>) {
+function insert(tx: { execute: (sql: string, values: unknown[]) => Promise<unknown> }, table: 'sale' | 'sale_line' | 'payment' | 'shift' | 'cash_movement' | 'shift_close' | 'till_event', row: Record<string, string | number | boolean | null>) {
   const columns = Object.keys(row);
   return tx.execute(`INSERT INTO ${table} (${columns.join()}) VALUES (${columns.map(() => '?').join()})`,
     Object.values(row).map(v => (typeof v === 'boolean' ? Number(v) : v)));

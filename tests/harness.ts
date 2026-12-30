@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import pg from 'pg';
 import { uuidv7 } from 'uuidv7';
-import { GHANA_RATES, recordSale, type PriceLine } from '../packages/domain/src/index.ts';
+import { GHANA_RATES, hashPin, recordSale, type PriceLine } from '../packages/domain/src/index.ts';
 import { startNetwork } from '../scripts/net.mjs';
 import { startServers } from '../scripts/servers.mjs';
 import { createOwner } from '../apps/api/src/owner.ts';
@@ -56,6 +56,32 @@ export async function makeOwner(business: string, role = 'owner') {
   return account;
 }
 
+/** A person who works the till, put straight into the database as the owner's request would. */
+export async function makeStaff(sql: pg.Client, name: string, role: 'cashier' | 'manager', pin: string) {
+  return (await sql.query('INSERT INTO staff (business_id, name, role, pin_hash) VALUES ($1,$2,$3,$4) RETURNING id', [SHOP, name, role, await hashPin(pin)])).rows[0].id as string;
+}
+
+/** Signs a new owner of the sample shop in to the owner screens, second factor and all. */
+export async function ownerSignIn(page: Page, hash: string) {
+  const owner = await makeOwner(SHOP);
+  const press = async (name: string) => {
+    for (;;) {
+      const answered = page.waitForResponse(r => r.url().includes('/api/auth/') && r.request().method() === 'POST');
+      await page.getByRole('button', { name, exact: true }).click();
+      const res = await answered;
+      if (res.status() !== 429) return;
+      await page.waitForTimeout(1000 * Number(res.headers()['x-retry-after'] ?? 10));
+    }
+  };
+  await page.goto(`${APP}/office.html${hash}`);
+  await page.getByLabel('Email').fill(owner.email);
+  await page.getByLabel('Password', { exact: true }).fill(owner.password);
+  await press('Sign in');
+  await page.getByLabel('6-digit code').fill(totp((await page.locator('.key').innerText()).replace(/\s/g, '')));
+  await press('Turn on');
+  await page.getByRole('button', { name: 'I’ve saved them' }).click();
+}
+
 /** The six digits an authenticator app would show for this secret. */
 export function totp(secret: string) {
   const bits = [...secret.replace(/=+$/, '')].map(c => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5, '0')).join('');
@@ -100,7 +126,9 @@ export class Device {
     await this.open();
     await this.giveCode(await enrolmentCode(this.sql, this.code));
     await expect(this.page.locator('#sync')).toHaveText('Synced');
-    await expect(this.page.locator('#products').getByRole('button', { name: 'Spaghetti 500g' })).toBeVisible();
+    // a shop with staff stops at the sign-in screen instead
+    await expect(this.page.locator('#products').getByRole('button', { name: 'Spaghetti 500g' })
+      .or(this.page.getByRole('heading', { name: 'Who’s selling?' }))).toBeVisible();
     await this.page.evaluate(() => navigator.serviceWorker.ready);
     // the previous test's sales are cleared on the server; wait until that has reached this new till
     if (expectEmpty) await expect.poll(() => this.receipts()).toEqual([]);
@@ -149,10 +177,12 @@ export const test = base.extend<{ net: Net; sql: pg.Client; device: (code?: stri
     // the reset removes products the tests added, so it must not run over ones a person added
     const theirs = await db.query(`SELECT name FROM product WHERE business_id = '${SHOP}' AND id::text NOT LIKE '00000000-0000-4000-9000-%' AND name NOT LIKE 'Test %' LIMIT 3`);
     if (theirs.rowCount) throw new Error(`the local database has your own products (${theirs.rows.map(r => r.name).join(', ')}). The tests would clash with them.`);
+    const people = await db.query(`SELECT name FROM staff WHERE business_id = '${SHOP}' AND name NOT LIKE 'Test %' LIMIT 3`);
+    if (people.rowCount) throw new Error(`the local database has your own staff (${people.rows.map(r => r.name).join(', ')}). The tests would delete them.`);
     // Test reset only. DELETE, because a TRUNCATE did not reach tills through PowerSync.
     // 'replica' switches off the append-only triggers for this one session.
     await db.query(`SET session_replication_role = replica;
-      DELETE FROM audit_event; DELETE FROM enrolment_code; DELETE FROM till_credential; DELETE FROM sale_flag; DELETE FROM payment; DELETE FROM stock_movement; DELETE FROM sale_line; DELETE FROM sale; DELETE FROM rejected_write; DELETE FROM product_size; DELETE FROM product_photo;
+      DELETE FROM audit_event; DELETE FROM enrolment_code; DELETE FROM till_credential; DELETE FROM sale_flag; DELETE FROM till_event; DELETE FROM cash_movement; DELETE FROM shift_close; DELETE FROM shift; DELETE FROM payment; DELETE FROM stock_movement; DELETE FROM sale_line; DELETE FROM sale; DELETE FROM rejected_write; DELETE FROM staff; DELETE FROM product_size; DELETE FROM product_photo;
       DELETE FROM product WHERE business_id = '${SHOP}' AND name LIKE 'Test %';
       DELETE FROM till WHERE business_id = '${SHOP}' AND id NOT IN ('${tillId('MAD-1')}', '${tillId('MAD-2')}');
       SET session_replication_role = origin`);

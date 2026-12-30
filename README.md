@@ -54,6 +54,10 @@ Then, with `pnpm demo` running, open `http://localhost:5190/office.html` (use `l
 
 In the owner screens, **Products** adds, edits and imports what the shop sells. A spreadsheet needs a heading line and at least a name and a price column, saved as CSV. A barcode scanner works in the till's search box.
 
+## Staff and shifts
+
+Add people under **Staff** in the owner screens, each with a job and a 4-digit PIN. With no cashier or manager added, tills sell as before. Once there is one, a till asks who is selling, and they open a shift by counting the drawer. **Drawer** records cash put in or taken out; **Close** counts the drawer at the end. A manager’s PIN allows a 5% discount, unlocks a locked PIN and closes someone else’s shift. **Shifts** and **Activity** show the owner what happened.
+
 ## Test
 
 ```bash
@@ -67,4 +71,4 @@ After changing `packages/sync/sync-config.yaml`, run `pnpm stack:down` and `pnpm
 `pnpm stack:up` also applies database migrations; after changing `packages/db/src/schema.ts`, run `pnpm db:generate`.
 
 Uses the Chromium that Playwright manages (`pnpm exec playwright install chromium` on a new machine).
-It deletes the sales and any added tills in the local test database, and refuses to run if you have added products of your own. It also expects the sample products unchanged. `pnpm stack:reset` removes the database entirely.
+It deletes the sales and any added tills in the local test database, and refuses to run if you have added products or staff of your own. It also expects the sample products unchanged. `pnpm stack:reset` removes the database entirely.

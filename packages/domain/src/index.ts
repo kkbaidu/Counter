@@ -6,4 +6,5 @@ export * from './money.ts';
 export * from './payment.ts';
 export * from './price.ts';
 export * from './record.ts';
+export * from './staff.ts';
 export { GHANA_RATES, ratesOn, TAX_CLASSES, type TaxAmount, type TaxClass, type TaxCode, type TaxRate } from './tax.ts';
