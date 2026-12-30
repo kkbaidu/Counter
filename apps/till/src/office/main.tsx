@@ -1,14 +1,14 @@
 import '@fontsource-variable/plus-jakarta-sans';
 import '@phosphor-icons/web/bold';
 import '@phosphor-icons/web/duotone';
-import './base.css';
+import '../base.css';
 import './office.css';
 import { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { call, NO_NET, Unreachable, type Business } from './api.ts';
 import { Code, Door, Setup, SignIn } from './door.tsx';
 import { Tills } from './tills.tsx';
-import { Note } from './ui.tsx';
+import { Note } from '../ui.tsx';
 
 type Screen =
   | { at: 'loading' | 'signin' | 'code' | 'unreachable' | 'not-owner' }

@@ -2,7 +2,7 @@
 import QRCode from 'qrcode';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { call, NO_NET, tooMany, Unreachable, type Reply } from './api.ts';
-import { Icon, Note, useEnter, useOnline } from './ui.tsx';
+import { Icon, Note, useEnter, useOnline } from '../ui.tsx';
 
 export function Door({ screen, children }: { screen: string; children: ReactNode }) {
   const online = useOnline();

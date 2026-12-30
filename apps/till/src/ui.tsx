@@ -25,10 +25,14 @@ export function useEnter<T extends HTMLElement>(selector: string, key: unknown) 
   return ref;
 }
 
-export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Dialog({ title, onClose, wide, children }: { title: string; onClose: () => void; wide?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { if (!ref.current?.open) ref.current?.showModal(); }, []);
-  return <dialog ref={ref} aria-labelledby="dtitle" onClose={onClose}>
+  // opening moves focus to the close button, so say where it should be instead
+  useEffect(() => {
+    if (!ref.current?.open) ref.current?.showModal();
+    ref.current?.querySelector<HTMLElement>('[data-focus]')?.focus({ preventScroll: true });
+  }, []);
+  return <dialog ref={ref} className={wide ? 'wide' : ''} aria-labelledby="dtitle" onClose={onClose}>
     <div className="dhead"><h2 id="dtitle">{title}</h2>
       <button className="round" aria-label="Close" onClick={onClose}><Icon name="x" bold /></button></div>
     <div className="stack">{children}</div>

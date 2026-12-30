@@ -37,3 +37,9 @@ export function apportion(total: number, weights: number[]): number[] {
   }
   return parts.map(Number);
 }
+
+/** What a cashier typed, such as "20" or "20.5", as pesewas. Null when it is not an amount. No floating point. */
+export function toPesewas(text: string): number | null {
+  const m = /^(\d{1,12})(?:\.(\d{0,2}))?$/.exec(text.trim()) ?? /^()\.(\d{1,2})$/.exec(text.trim());
+  return m ? Number(m[1] || 0) * 100 + Number((m[2] ?? '').padEnd(2, '0')) : null;
+}

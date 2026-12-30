@@ -1,7 +1,7 @@
 import * as fc from 'fast-check';
 import assert from 'node:assert/strict';
 import { describe, test } from 'vitest';
-import { apportion, percentOf, roundDiv } from './index.ts';
+import { apportion, percentOf, roundDiv, toPesewas } from './index.ts';
 
 describe('roundDiv', () => {
   test('rounds half up', () => {
@@ -44,5 +44,18 @@ describe('apportion', () => {
         assert.ok(Number.isSafeInteger(p) && (BigInt(p) === floor || BigInt(p) === floor + 1n));
       });
     }));
+  });
+});
+
+describe('toPesewas', () => {
+  test('reads what a cashier types', () => {
+    assert.deepEqual(['20', '20.5', '20.05', '0.1', '.5', ' 7. '].map(toPesewas), [2000, 2050, 2005, 10, 50, 700]);
+  });
+  test('refuses anything else', () => {
+    assert.deepEqual(['', '.', '-1', '1,000', '1.234', 'abc', '1e3'].map(toPesewas), Array(7).fill(null));
+  });
+  test('round-trips every amount', () => {
+    fc.assert(fc.property(fc.integer({ min: 0, max: 10_000_000 }), p =>
+      toPesewas(`${Math.floor(p / 100)}.${String(p % 100).padStart(2, '0')}`) === p));
   });
 });

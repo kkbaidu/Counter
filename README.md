@@ -8,9 +8,8 @@ So far this repository holds:
 - the money and tax rules in `packages/domain` ([ADR 0002](docs/adr/0002-tax-rounding.md));
 - the database with row-level security, and the server's check of each sale ([ADR 0003](docs/adr/0003-database-and-sale-checks.md));
 - owner sign-in with a second factor, and till enrolment ([ADR 0004](docs/adr/0004-sign-in-and-till-enrolment.md));
-- the owner's screens: sign-in, authenticator setup, tills and sales to check.
-
-The till here is a plain test harness, not the approved design.
+- the owner's screens: sign-in, authenticator setup, tills and sales to check;
+- the sell screen with cash and receipts, working offline ([ADR 0005](docs/adr/0005-sell-screen-and-cash.md)).
 
 ## Run the demo
 
@@ -58,6 +57,8 @@ pnpm test
 ```
 
 GitHub runs the typecheck and these tests on every push to `main` and every pull request ([workflow](.github/workflows/ci.yml)).
+
+After changing `packages/sync/sync-config.yaml`, run `pnpm stack:down` and `pnpm stack:up` so the sync service reads it.
 
 `pnpm stack:up` also applies database migrations; after changing `packages/db/src/schema.ts`, run `pnpm db:generate`.
 

@@ -49,7 +49,7 @@
   .bigcode{font-size:2rem}
 }
 
-body{font-family:"Plus Jakarta Sans Variable",system-ui,sans-serif}
+
 .loading{display:grid;place-items:center;min-height:100dvh;color:var(--muted)}
 /* forms here use .stack inside .form */
 .form form.stack{gap:16px}

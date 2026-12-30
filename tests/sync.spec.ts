@@ -104,6 +104,7 @@ test('the same upload sent 20 times at once is applied once', async ({ net, sql,
   const other = saleOps(tillId, {}, [{ product_id: PRODUCT(3), qty: 1, unit_price_pesewas: 1500, tax_class: 'standard' }]);
   Object.assign(changed[0]!.data, other[0]!.data);
   Object.assign(changed[1]!.data, other[1]!.data, { sale_id: id });
+  Object.assign(changed[2]!.data, other[2]!.data, { sale_id: id });
   expect((await post({ ops: changed })).status).toBe('rejected');
   expect((await sql.query('SELECT total_pesewas FROM sale')).rows).toEqual([{ total_pesewas: '3000' }]);
   await expect(sql.query('UPDATE sale SET total_pesewas = 0')).rejects.toThrow('append-only');
@@ -148,7 +149,7 @@ test('a refused sale is kept for a manager and does not block the ones behind it
   expect((await sql.query('SELECT receipt_no FROM sale ORDER BY 1')).rows.map(r => r.receipt_no)).toEqual(['MAD-1-000001', 'MAD-1-000003']);
   const kept = (await sql.query('SELECT payload FROM rejected_write')).rows;
   expect(kept).toHaveLength(1);
-  expect(kept[0].payload).toHaveLength(2); // the whole sale, not just the reason
+  expect(kept[0].payload).toHaveLength(3); // the whole sale, not just the reason
   // PowerSync removes what the server did not accept: after sync the till no longer lists it as a sale
   await expect.poll(() => till.receipts()).toEqual(['MAD-1-000001', 'MAD-1-000003']);
   // and its receipt number is not handed out again

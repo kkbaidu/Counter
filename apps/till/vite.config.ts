@@ -14,9 +14,11 @@ export default defineConfig({
   plugins: [react(), VitePWA({
     registerType: 'prompt',
     // the whole app, database engine included, must open with no network
-    workbox: { globPatterns: ['**/*.{js,css,html,wasm,svg}'], maximumFileSizeToCacheInBytes: 10_000_000,
+    workbox: { globPatterns: ['**/*.{js,css,html,wasm,svg,woff2}'], maximumFileSizeToCacheInBytes: 10_000_000,
+      // product photos, which the app puts in this cache as soon as it has the product list
+      runtimeCaching: [{ urlPattern: /^https:\/\/images\.unsplash\.com\//, handler: 'CacheFirst', options: { cacheName: 'photos', cacheableResponse: { statuses: [0, 200] } } }],
       // the till stores none of the owner's screens, and must not answer for them
-      globIgnores: ['office.html', 'assets/office*', 'assets/Phosphor*'], navigateFallbackDenylist: [/^\/office/] },
-    manifest: { name: 'Counter spike', short_name: 'Counter', display: 'standalone', theme_color: '#0e7a56' },
+      globIgnores: ['office.html', 'assets/office*', 'assets/Phosphor*.svg'], navigateFallbackDenylist: [/^\/office/] },
+    manifest: { name: 'Counter', short_name: 'Counter', display: 'standalone', theme_color: '#0e7a56' },
   })],
 });

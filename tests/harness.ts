@@ -27,6 +27,7 @@ export function saleOps(tillId: string, head: Record<string, unknown> = {},
   return [
     { op: 'PUT', table: 'sale', id, data: { till_id: tillId, receipt_no: 'MAD-1-000001', device_time, ...sale, ...head } as Record<string, unknown> },
     ...lines.map((l, i) => ({ op: 'PUT', table: 'sale_line', id: uuidv7(), data: { sale_id: id, product_id: items[i]!.product_id, name: 'Item', ...l } as Record<string, unknown> })),
+    { op: 'PUT', table: 'payment', id: uuidv7(), data: { sale_id: id, method: 'cash', amount_pesewas: sale.total_pesewas } as Record<string, unknown> },
   ];
 }
 
@@ -116,8 +117,10 @@ export class Device {
 
   /** A sale made by tapping, as a cashier would. */
   async tapSale(page = this.page, ...products: string[]) {
-    for (const name of products.length ? products : ['Sugar bread']) await page.getByRole('button', { name }).click();
-    await page.getByRole('button', { name: 'Complete cash sale' }).click();
+    for (const name of products.length ? products : ['Sugar bread']) await page.locator('#products').getByRole('button', { name }).click();
+    await page.getByRole('button', { name: 'Take payment' }).click();
+    await page.getByRole('button', { name: 'Complete sale' }).click();
+    await page.getByRole('button', { name: 'New sale' }).click();
     await expect(page.locator('#cart li')).toHaveCount(0);
   }
   /** The same code path without the clicks, for volume. */
@@ -146,7 +149,7 @@ export const test = base.extend<{ net: Net; sql: pg.Client; device: (code?: stri
     // Test reset only. DELETE, because a TRUNCATE did not reach tills through PowerSync.
     // 'replica' switches off the append-only triggers for this one session.
     await db.query(`SET session_replication_role = replica;
-      DELETE FROM audit_event; DELETE FROM enrolment_code; DELETE FROM till_credential; DELETE FROM sale_flag; DELETE FROM stock_movement; DELETE FROM sale_line; DELETE FROM sale; DELETE FROM rejected_write;
+      DELETE FROM audit_event; DELETE FROM enrolment_code; DELETE FROM till_credential; DELETE FROM sale_flag; DELETE FROM payment; DELETE FROM stock_movement; DELETE FROM sale_line; DELETE FROM sale; DELETE FROM rejected_write;
       DELETE FROM till WHERE business_id = '${SHOP}' AND id NOT IN ('${tillId('MAD-1')}', '${tillId('MAD-2')}');
       SET session_replication_role = origin`);
     await use(db);

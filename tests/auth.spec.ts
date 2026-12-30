@@ -102,7 +102,7 @@ test('a turned-off till keeps its unsent sales, and sends them once enrolled aga
   await sql.query('UPDATE till_credential SET revoked_at = now() WHERE till_id = $1', [tillId('MAD-1')]);
   net.restore();
   await expect(till.page.locator('#sync')).toContainText('turned off');
-  await expect(till.page.getByRole('button', { name: 'Complete cash sale' })).toBeDisabled();
+  await expect(till.page.getByRole('button', { name: 'Take payment' })).toBeDisabled();
   expect(await till.waiting()).toBe(1);
   await till.giveCode(await enrolmentCode(sql, 'MAD-1'));
   await expect(till.page.locator('#sync')).toHaveText('Synced');

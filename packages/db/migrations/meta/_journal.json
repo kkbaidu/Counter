@@ -50,6 +50,27 @@
       "when": 1798585907824,
       "tag": "0006_owner_screens",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798587139050,
+      "tag": "0007_selling",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798587139327,
+      "tag": "0008_selling_security",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798587486658,
+      "tag": "0009_shop_name",
+      "breakpoints": true
     }
   ]
 }

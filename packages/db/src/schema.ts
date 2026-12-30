@@ -47,6 +47,8 @@ export const product = pgTable('product', {
   id: id(), businessId: businessId(), name: text('name').notNull(),
   pricePesewas: money('price_pesewas'),
   taxClass: text('tax_class').notNull().default('standard'),
+  category: text('category').notNull().default(''),
+  photo: text('photo'), // a web address; the till keeps its own copy
 }, t => [
   unique().on(t.businessId, t.id),
   check('product_price', sql`price_pesewas >= 0`),
@@ -87,6 +89,16 @@ export const saleLine = pgTable('sale_line', {
   check('sale_line_tax_class', TAX_CLASS),
   check('sale_line_adds_up', sql`line_total_pesewas = base_pesewas + nhil_pesewas + getfund_pesewas + vat_pesewas`),
   check('sale_line_not_negative', sql`least(unit_price_pesewas, line_discount_pesewas, sale_discount_pesewas, base_pesewas, nhil_pesewas, getfund_pesewas, vat_pesewas) >= 0`),
+]);
+
+// What the customer handed over. Change is what this comes to beyond the sale's total.
+export const payment = pgTable('payment', {
+  id: uuid('id').primaryKey(), businessId: businessId(), saleId: uuid('sale_id').notNull(),
+  method: text('method').notNull(), amountPesewas: money('amount_pesewas'),
+}, t => [
+  foreignKey({ columns: [t.businessId, t.saleId], foreignColumns: [sale.businessId, sale.id] }),
+  check('payment_method', sql`method IN ('cash', 'momo', 'card', 'credit')`),
+  check('payment_not_negative', sql`amount_pesewas >= 0`),
 ]);
 
 // A sale that was kept but that a manager should look at.

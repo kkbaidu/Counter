@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { call, NO_NET, Unreachable, type Branch, type Business, type Flag, type Till } from './api.ts';
-import { Dialog, Icon, Note, useEnter, useOnline } from './ui.tsx';
+import { Dialog, Icon, Note, useEnter, useOnline } from '../ui.tsx';
 
 const STATUS = { on: ['On', ''], off: ['Turned off', 'off'], new: ['Not set up', 'new'] } as const;
 const money = (p: number) => 'GH₵' + (p / 100).toFixed(2);

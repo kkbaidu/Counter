@@ -6,7 +6,7 @@ import { API, PRODUCT, SHOP, expect, saleOps, test as base, tillLogin } from './
 
 const OTHER = { business: uuidv7(), branch: uuidv7(), till: uuidv7(), product: uuidv7() };
 // every table that belongs to a business
-const TENANT = ['branch', 'till', 'product', 'sale', 'sale_line', 'sale_flag', 'stock_movement', 'rejected_write',
+const TENANT = ['branch', 'till', 'product', 'sale', 'sale_line', 'payment', 'sale_flag', 'stock_movement', 'rejected_write',
   'membership', 'till_credential', 'enrolment_code', 'audit_event'];
 
 const test = base.extend<{ app: pg.Client }>({

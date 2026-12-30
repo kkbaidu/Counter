@@ -1,0 +1,54 @@
+// Everything the screen reads from the till's own database, refreshed when it changes.
+import { useEffect, useState } from 'react';
+import { connect, db, loadTill, queueLength, shop, till, type Till } from '../db.ts';
+import { keepPhotos } from './photo.tsx';
+
+export type Product = { id: string; name: string; price_pesewas: number; tax_class: 'standard' | 'exempt' | 'zero'; category: string | null; photo: string | null };
+export type Shop = NonNullable<Awaited<ReturnType<typeof shop>>>;
+export type Sync = { state: 'synced' | 'waiting' | 'offline' | 'problem'; text: string };
+export type State = {
+  till: Till | null; shop: Shop | null; branch: string; products: Product[]; sync: Sync;
+  refused: { receipt_no: string; reason: string }[];
+};
+
+async function read(): Promise<State> {
+  await loadTill();
+  const waiting = await queueLength();
+  const refused = await db.getAll<{ receipt_no: string; reason: string }>('SELECT receipt_no, reason FROM rejected_write WHERE till_id = ? ORDER BY receipt_no', [till?.id ?? '']);
+  const status = db.currentStatus;
+  const [state, text]: [Sync['state'], string] = !till ? ['offline', 'Not enrolled.']
+    : till.revoked ? ['problem', `This till has been turned off. Ask the owner. ${waiting} sale(s) waiting.`]
+    : refused.length ? ['problem', `Problem: ${refused.length} sale(s) refused. A manager must look.`]
+    : !status.connected ? ['offline', `Offline. ${waiting} sale(s) waiting.`]
+    : waiting ? ['waiting', `Sending. ${waiting} sale(s) waiting.`]
+    : status.hasSynced ? ['synced', 'Synced'] : ['waiting', 'Downloading the shop…'];
+  const branch = await db.getOptional<{ name: string }>('SELECT name FROM branch WHERE code = ?', [till?.code.split('-')[0] ?? '']);
+  const products = await db.getAll<Product>('SELECT * FROM product ORDER BY name');
+  return { till: till && { ...till }, shop: await shop(), branch: branch?.name ?? '', products, sync: { state, text }, refused };
+}
+
+export function useTill() {
+  const [state, setState] = useState<State | null>(null);
+  useEffect(() => {
+    let reading = false, again = false, gone = false;
+    async function refresh() {
+      if (reading) { again = true; return; }
+      reading = true;
+      do {
+        again = false;
+        const next = await read();
+        if (!gone) setState(next);
+      } while (again);
+      reading = false;
+    }
+    const stop = new AbortController();
+    db.onChangeWithCallback({ onChange: () => void refresh() },
+      { tables: ['product', 'business', 'branch', 'tax_rate', 'sale', 'rejected_write', 'device', 'ps_crud'], rawTableNames: true, throttleMs: 100, signal: stop.signal } as any);
+    const unlisten = db.registerListener({ statusChanged: () => void refresh() });
+    void refresh().then(() => { if (till && !till.revoked) void connect(); });
+    return () => { gone = true; stop.abort(); unlisten(); };
+  }, []);
+  const photos = state?.products.map(p => p.photo).join();
+  useEffect(() => { if (state) void keepPhotos(state.products.map(p => p.photo)); }, [photos]);
+  return state;
+}

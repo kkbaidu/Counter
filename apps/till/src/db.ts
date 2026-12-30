@@ -1,6 +1,6 @@
 import { PowerSyncDatabase, WASQLiteVFS } from '@powersync/web';
 import { uuidv7 } from 'uuidv7';
-import { receiptNo, recordSale, type TaxClass, type TaxRate } from '@counter/domain';
+import { receiptNo, recordSale, settle, type TaxClass, type TaxRate } from '@counter/domain';
 import { schema } from '@counter/sync';
 
 const API = 'http://127.0.0.1:56061';
@@ -84,14 +84,18 @@ type Reader = Pick<typeof db, 'getOptional' | 'getAll'>;
 
 /** The business's VAT settings and the rates, from this till's own copy. */
 export async function shop(from: Reader = db) {
-  const b = await from.getOptional<{ vat_registered: number; prices_include_tax: number }>('SELECT vat_registered, prices_include_tax FROM business');
+  const b = await from.getOptional<{ name: string; tin: string | null; vat_registered: number; prices_include_tax: number }>(
+    'SELECT name, tin, vat_registered, prices_include_tax FROM business');
   if (!b) return null; // a new till has not downloaded the shop yet
   const rates = await from.getAll<TaxRate>('SELECT tax_class, code, bps, starts_on AS "from" FROM tax_rate');
-  return { vat_registered: b.vat_registered === 1, prices_include_tax: b.prices_include_tax === 1, rates };
+  return { name: b.name, tin: b.tin, vat_registered: b.vat_registered === 1, prices_include_tax: b.prices_include_tax === 1, rates };
 }
 
-/** Saves the sale on this till in one local transaction. Never waits for the network. */
-export async function completeSale(lines: CartLine[]) {
+/**
+ * Saves the sale and its cash on this till in one local transaction. Never waits for the network.
+ * With no amount given, the customer paid exactly.
+ */
+export async function completeSale(lines: CartLine[], cashPesewas?: number) {
   const me = till;
   if (!me || me.revoked) throw new Error('this till is not enrolled');
   const id = uuidv7();
@@ -108,16 +112,20 @@ export async function completeSale(lines: CartLine[]) {
     if (!settings) throw new Error('this till has not downloaded the shop yet');
     const now = new Date().toISOString();
     const { sale, lines: figures } = recordSale({ ...settings, lines, date: now.slice(0, 10) });
+    const cash = cashPesewas ?? sale.total_pesewas;
+    const { owing_pesewas, change_pesewas } = settle(sale.total_pesewas, [{ method: 'cash', amount_pesewas: cash }]);
+    if (owing_pesewas) throw new Error('the cash does not cover the sale');
     await insert(tx, 'sale', { id, till_id: me.id, receipt_no: receipt, device_time: now, ...sale });
     for (const [i, l] of figures.entries()) {
       await insert(tx, 'sale_line', { id: uuidv7(), sale_id: id, product_id: lines[i]!.product_id, name: lines[i]!.name, ...l });
     }
-    return { id, receipt };
+    await insert(tx, 'payment', { id: uuidv7(), sale_id: id, method: 'cash', amount_pesewas: cash });
+    return { id, receipt, at: now, sale, settings, cash, change: change_pesewas };
   });
 }
 
 /** Column names come from our own code, never from input. */
-function insert(tx: { execute: (sql: string, values: unknown[]) => Promise<unknown> }, table: 'sale' | 'sale_line', row: Record<string, string | number | boolean>) {
+function insert(tx: { execute: (sql: string, values: unknown[]) => Promise<unknown> }, table: 'sale' | 'sale_line' | 'payment', row: Record<string, string | number | boolean>) {
   const columns = Object.keys(row);
   return tx.execute(`INSERT INTO ${table} (${columns.join()}) VALUES (${columns.map(() => '?').join()})`,
     Object.values(row).map(v => (typeof v === 'boolean' ? Number(v) : v)));
