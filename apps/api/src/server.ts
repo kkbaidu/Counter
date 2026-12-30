@@ -1,5 +1,6 @@
 import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { makeAuth } from './auth.ts';
 import { momoRoutes, webhookRoutes } from './momo.ts';
@@ -13,6 +14,8 @@ const auth = makeAuth(pools.auth);
 
 const app = new Hono();
 app.use('*', cors({ origin: ['http://localhost:5190'] }));
+// the largest real request is a spreadsheet of products
+app.use('*', bodyLimit({ maxSize: 4 * 1024 * 1024, onError: c => c.json({ error: 'too large' }, 413) }));
 app.on(['GET', 'POST'], '/api/auth/*', c => auth.handler(c.req.raw));
 app.route('/owner', ownerRoutes(pools, auth));
 app.route('/till/momo', momoRoutes(pools));

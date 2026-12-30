@@ -10,6 +10,8 @@ import { tillFromToken, type Pools } from './tills.ts';
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 /** How long a request the customer has not touched is still waited for. */
 const WAIT_MS = 5 * 60_000;
+/** Requests one number can be sent in ten minutes. */
+const PER_PHONE = 5;
 
 // The key that locks the shop's key is derived from the server's own secret, so .env needs nothing new.
 const lockKey = () => Buffer.from(hkdfSync('sha256', env('BETTER_AUTH_SECRET'), '', 'payment keys', 32));
@@ -75,6 +77,10 @@ export function momoRoutes(pools: Pools) {
     if (!UUID.test(id ?? '') || !Number.isInteger(amount) || amount < 1 || amount > 100_000_000 || !number || !NETWORKS.some(n => n[0] === network)) {
       return c.json({ error: 'Check the number and the network.' }, 400);
     }
+    // a till cannot keep prompting one person's phone
+    const recent = await asBusiness(pools.app, who.businessId, db => db.query(
+      `SELECT count(*)::int AS n FROM momo_charge WHERE phone = $1 AND id <> $2 AND created_at > now() - interval '10 minutes'`, [number, id]));
+    if (recent.rows[0].n >= PER_PHONE) return c.json({ error: 'Too many requests to this number. Wait a few minutes, or take payment another way.' }, 429);
     const secret = await secretOf(pools.app, who.businessId);
     if (!secret) return c.json({ error: 'MoMo requests are not set up. The owner adds the Paystack key.' }, 409);
     // written down before Paystack is asked, so an answer can never arrive for a request nobody knows

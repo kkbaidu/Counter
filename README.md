@@ -74,6 +74,14 @@ MoMo requests go through the shop's own Paystack account, under **MoMo** then **
 pnpm demo --pretend-momo
 ```
 
+## Backup
+
+```bash
+pnpm backup
+```
+
+`pnpm backup:restore backups/<file> --yes` replaces the whole database with that file, and anything sold since is lost from it. A backup holds customers' details and works only with the same `.env` ([ADR 0010](docs/adr/0010-hardening.md)).
+
 ## Test
 
 ```bash

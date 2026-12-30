@@ -13,7 +13,7 @@ import { CashDialog, CloseShift, Gate, PinCheck } from './staff.tsx';
 import { priceSale, sellsAtTill } from '@counter/domain';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { completeSale, db, enrol, loadTill, logEvent, queueLength, type SoldBy } from '../db.ts';
+import { completeSale, db, enrol, loadTill, logEvent, queueLength, type SoldBy, openShift, addCustomer, repay, completeReturn } from '../db.ts';
 import { Dialog, Icon, Note, useEnter } from '../ui.tsx';
 import { money, Pay, Receipt, taxRows, type Done, type Line } from './pay.tsx';
 import { Photo } from './photo.tsx';
@@ -29,6 +29,8 @@ function lineOf(p: Product, size?: Size, qty = 1): Line {
 }
 
 // one browser can hold two tills side by side, each with its own held sale
+/** How many products the grid draws at once. */
+const TILES = 60;
 const HELD = `held-${new URLSearchParams(location.search).get('till') ?? 'till'}`;
 
 function Enrol() {
@@ -90,6 +92,8 @@ function Sell({ state, me, cart: [cart, setCart], active }: { state: State; me: 
   const tiles = useEnter<HTMLDivElement>('.tile', `${category}:${products.length > 0}`);
 
   const matches = products.filter(p => (category === 'All' || p.category === category) && (p.name.toLowerCase().includes(find.trim().toLowerCase()) || [p.barcode, ...p.sizes.map(s => s.barcode)].includes(find.trim())));
+  // a big shop has thousands: drawing them all would freeze a cheap tablet
+  const shown = matches.slice(0, TILES);
   const categories = [...new Set(products.map(p => p.category).filter((c): c is string => !!c))].sort();
   const priced = cart.length && shop ? priceSale({ ...shop, lines: cart, date: new Date().toISOString().slice(0, 10), discount: approved ? { percent_bps: DISCOUNT_BPS } : undefined }) : null;
   const by: SoldBy = me ? { staffId: me.id, shiftId: shift?.id, name: me.name, approvedBy: approved?.id, discountBps: approved ? DISCOUNT_BPS : 0 } : {};
@@ -139,7 +143,7 @@ function Sell({ state, me, cart: [cart, setCart], active }: { state: State; me: 
       {categories.length > 0 && <div className="tabs" role="group" aria-label="Category">{['All', ...categories].map(c =>
         <button key={c} aria-pressed={c === category} onClick={() => setCategory(c)}><Photo src={(c === 'All' ? products : products.filter(p => p.category === c))[0]?.photo} />{c}</button>)}</div>}
       <div className="tiles" id="products" ref={tiles}>
-        {matches.map(p => {
+        {shown.map(p => {
           const count = cart.filter(l => l.product_id === p.id).reduce((n, l) => n + l.qty, 0);
           return <button className="tile" key={p.id} onClick={e => { add(p); if (e.detail) fly(e.currentTarget); }}>
             <Photo className="pic" src={p.photo} />{count > 0 && <span className="count">{count}</span>}
@@ -147,6 +151,7 @@ function Sell({ state, me, cart: [cart, setCart], active }: { state: State; me: 
             <span className="meta"><strong>{money(p.price_pesewas)}</strong><span className="plus"><Icon name="plus" bold /></span></span></button>;
         })}
       </div>
+      {matches.length > shown.length && <p className="muted small">Showing {shown.length} of {matches.length}. Search or scan to find the rest.</p>}
       {!matches.length && <div className="empty"><Icon name="magnifying-glass" /><span>{products.length ? 'No product matches. Check the spelling.' : 'Downloading the shop…'}</span></div>}
     </section>
 
@@ -260,4 +265,4 @@ await loadTill();
 createRoot(document.getElementById('app')!).render(<App />);
 
 // for the automated tests and the demo only
-Object.assign(window, { counter: { db, completeSale, queueLength } });
+Object.assign(window, { counter: { db, completeSale, queueLength, openShift, addCustomer, repay, completeReturn } });

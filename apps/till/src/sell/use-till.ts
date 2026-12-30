@@ -31,8 +31,10 @@ async function read(): Promise<State> {
     : status.hasSynced ? ['synced', 'Synced'] : ['waiting', 'Downloading the shop…'];
   const branch = await db.getOptional<{ name: string }>('SELECT name FROM branch WHERE code = ?', [till?.code.split('-')[0] ?? '']);
   const sizes = await db.getAll<Size>('SELECT * FROM product_size WHERE active = 1 ORDER BY pieces, name');
+  const bySize = new Map<string, Size[]>();
+  for (const s of sizes) bySize.set(s.product_id, [...bySize.get(s.product_id) ?? [], s]);
   const products = (await db.getAll<Product>('SELECT * FROM product WHERE coalesce(active, 1) = 1 ORDER BY name'))
-    .map(p => ({ ...p, sizes: sizes.filter(s => s.product_id === p.id) }));
+    .map(p => ({ ...p, sizes: bySize.get(p.id) ?? [] }));
   const people = (await db.getAll<Person>('SELECT * FROM staff WHERE active = 1 ORDER BY name'));
   const shift = await db.getOptional<Shift>(
     'SELECT * FROM shift s WHERE till_id = ? AND NOT EXISTS (SELECT 1 FROM shift_close c WHERE c.shift_id = s.id) ORDER BY device_time DESC LIMIT 1', [till?.id ?? '']);

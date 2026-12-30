@@ -90,7 +90,9 @@ async function write(db: pg.PoolClient, who: Who, ops: Op[]): Promise<Result> {
       [who.businessId, x.product_id, -x.qty * x.pieces, x.id, sale.device_time]); // stock is counted in pieces
   }
   for (const x of payments) {
-    // only the server can say a MoMo payment is confirmed, and one request pays for one sale
+    // only the server can say a MoMo payment is confirmed, and one request pays for one sale:
+    // two sales claiming the same request take turns, so the second sees the first
+    if (x.method === 'momo') await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 3))', [who.businessId + x.reference]);
     const confirmed = x.method === 'momo' && !!(await db.query(
       `SELECT 1 FROM momo_charge c WHERE c.id::text = $1 AND c.status = 'paid' AND c.amount_pesewas = $2
          AND NOT EXISTS (SELECT 1 FROM payment p WHERE p.reference = c.id::text)`, [x.reference, x.amount_pesewas])).rowCount;

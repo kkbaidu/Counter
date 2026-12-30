@@ -7,7 +7,7 @@ export const PORTS = { app: [5190, 5180], api: [56061, 56060], sync: [58081, 580
 
 export async function startNetwork() {
   const sockets = new Set();
-  const state = { down: false, loseReplies: 0, lost: 0, uploads: 0 };
+  const state = { down: false, loseReplies: 0, loseMomo: 0, lost: 0, uploads: 0 };
   const track = s => { sockets.add(s); s.on('close', () => sockets.delete(s)); s.on('error', () => s.destroy()); return s; };
 
   const pipe = target => net.createServer(client => {
@@ -26,6 +26,7 @@ export async function startNetwork() {
       const isUpload = req.method === 'POST' && req.url === '/upload';
       if (isUpload) state.uploads++;
       if (isUpload && state.loseReplies > 0) { state.loseReplies--; state.lost++; reply.resume(); return req.socket.destroy(); }
+      if (req.method === 'POST' && req.url === '/till/momo' && state.loseMomo > 0) { state.loseMomo--; state.lost++; reply.resume(); return req.socket.destroy(); }
       res.writeHead(reply.statusCode, reply.headers);
       reply.pipe(res);
     });
