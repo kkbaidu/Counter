@@ -1,6 +1,6 @@
 import { PowerSyncDatabase, WASQLiteVFS } from '@powersync/web';
 import { uuidv7 } from 'uuidv7';
-import { receiptNo, recordSale, refundFor, settle, type SoldLine, type TaxClass, type TaxRate } from '@counter/domain';
+import { debtState, receiptNo, recordSale, refundFor, settle, splitRefund, type Entry, type Payment, type SoldLine, type TaxClass, type TaxRate } from '@counter/domain';
 import { schema } from '@counter/sync';
 
 const API = 'http://127.0.0.1:56061';
@@ -91,11 +91,14 @@ export async function shop(from: Reader = db) {
   return { name: b.name, tin: b.tin, vat_registered: b.vat_registered === 1, prices_include_tax: b.prices_include_tax === 1, rates };
 }
 
+/** One way of paying part of a sale. `confirmed` is only for showing: the server decides it again. */
+export type Tender = Payment & { reference?: string; confirmed?: boolean };
+
 /**
- * Saves the sale and its cash on this till in one local transaction. Never waits for the network.
- * With no amount given, the customer paid exactly.
+ * Saves the sale and how it was paid on this till in one local transaction. Never waits for the network.
+ * With no payments given, the customer paid exactly, in cash.
  */
-export async function completeSale(lines: CartLine[], cashPesewas?: number, by: SoldBy = {}) {
+export async function completeSale(lines: CartLine[], tenders?: Tender[], by: SoldBy = {}) {
   const me = till;
   if (!me || me.revoked) throw new Error('this till is not enrolled');
   const id = uuidv7();
@@ -112,19 +115,23 @@ export async function completeSale(lines: CartLine[], cashPesewas?: number, by: 
     if (!settings) throw new Error('this till has not downloaded the shop yet');
     const now = new Date().toISOString();
     const { sale, lines: figures } = recordSale({ ...settings, lines, date: now.slice(0, 10), discount: by.discountBps ? { percent_bps: by.discountBps } : undefined });
-    const cash = cashPesewas ?? sale.total_pesewas;
-    const { owing_pesewas, change_pesewas } = settle(sale.total_pesewas, [{ method: 'cash', amount_pesewas: cash }]);
-    if (owing_pesewas) throw new Error('the cash does not cover the sale');
-    await insert(tx, 'sale', { id, till_id: me.id, receipt_no: receipt, device_time: now, staff_id: by.staffId ?? null, shift_id: by.shiftId ?? null, approved_by: by.approvedBy ?? null, ...sale });
+    const payments = tenders?.length ? tenders : [{ method: 'cash' as const, amount_pesewas: sale.total_pesewas }];
+    const { owing_pesewas, change_pesewas } = settle(sale.total_pesewas, payments);
+    if (owing_pesewas) throw new Error('the payment does not cover the sale');
+    const customerId = payments.some(p => p.method === 'credit') ? by.customerId : null;
+    if (customerId === undefined) throw new Error('choose who is buying on credit');
+    await insert(tx, 'sale', { id, till_id: me.id, receipt_no: receipt, device_time: now, staff_id: by.staffId ?? null, shift_id: by.shiftId ?? null, approved_by: by.approvedBy ?? null, customer_id: customerId, ...sale });
     for (const [i, l] of figures.entries()) {
       await insert(tx, 'sale_line', { id: uuidv7(), sale_id: id, product_id: lines[i]!.product_id, size_id: lines[i]!.size_id ?? null, pieces: lines[i]!.pieces ?? 1, name: lines[i]!.name, ...l });
     }
-    await insert(tx, 'payment', { id: uuidv7(), sale_id: id, method: 'cash', amount_pesewas: cash });
-    return { id, receipt, at: now, sale, settings, cash, change: change_pesewas, servedBy: by.name ?? '' };
+    for (const p of payments) {
+      await insert(tx, 'payment', { id: uuidv7(), sale_id: id, method: p.method, amount_pesewas: p.amount_pesewas, reference: p.reference ?? null, confirmed: !!p.confirmed });
+    }
+    return { id, receipt, at: now, sale, settings, payments, change: change_pesewas, servedBy: by.name ?? '' };
   });
 }
 
-export type SoldBy = { staffId?: string; shiftId?: string; approvedBy?: string; discountBps?: number; name?: string };
+export type SoldBy = { staffId?: string; shiftId?: string; approvedBy?: string; discountBps?: number; name?: string; customerId?: string };
 export type Shift = { id: string; staff_id: string; float_pesewas: number; device_time: string };
 
 // Drawer records. Each is one upload of its own, in the order it happened.
@@ -140,14 +147,64 @@ export const logEvent = (kind: 'discount' | 'sale_cleared' | 'pin_locked' | 'pin
 
 /** What this till knows went through a shift's drawer. */
 export async function drawer(shift: Shift) {
-  const sales = await db.getAll<{ total: number }>('SELECT total_pesewas AS total FROM sale WHERE shift_id = ?', [shift.id]);
+  // only the cash part of a sale goes in the drawer
+  const sales = await db.getAll<{ total: number }>(
+    `SELECT total_pesewas - coalesce((SELECT sum(amount_pesewas) FROM payment p WHERE p.sale_id = sale.id AND p.method <> 'cash'), 0) AS total
+     FROM sale WHERE shift_id = ?`, [shift.id]);
   const moves = await db.getAll<{ direction: 'in' | 'out'; amount_pesewas: number; reason: string }>(
     'SELECT direction, amount_pesewas, reason FROM cash_movement WHERE shift_id = ? ORDER BY device_time', [shift.id]);
-  // refunds left the same drawer
-  const returns = await db.getAll<{ return_no: string; refund_pesewas: number }>('SELECT return_no, refund_pesewas FROM sale_return WHERE shift_id = ? ORDER BY device_time', [shift.id]);
-  moves.push(...returns.map(r => ({ direction: 'out' as const, amount_pesewas: r.refund_pesewas, reason: `return ${r.return_no}` })));
+  // refunds left the same drawer, less what came off a debt instead
+  const returns = await db.getAll<{ return_no: string; cash: number }>(
+    'SELECT return_no, refund_pesewas - coalesce(credit_pesewas, 0) AS cash FROM sale_return WHERE shift_id = ? ORDER BY device_time', [shift.id]);
+  moves.push(...returns.filter(r => r.cash).map(r => ({ direction: 'out' as const, amount_pesewas: r.cash, reason: `return ${r.return_no}` })));
+  const repaid = await db.getAll<{ name: string; amount_pesewas: number }>(
+    `SELECT c.name, d.amount_pesewas FROM debt_entry d JOIN customer c ON c.id = d.customer_id WHERE d.shift_id = ? AND d.method = 'cash' ORDER BY d.device_time`, [shift.id]);
+  moves.push(...repaid.map(r => ({ direction: 'in' as const, amount_pesewas: r.amount_pesewas, reason: `repaid by ${r.name}` })));
   return { float: shift.float_pesewas, sales: sales.map(s => s.total), moves };
 }
+
+export type Customer = { id: string; name: string; phone: string; limit_pesewas: number; days: number; owes_pesewas: number; due_on: string | null; days_late: number };
+
+/** The debt book as this till knows it. */
+export async function customers(from: Reader = db): Promise<Customer[]> {
+  // a customer just added here has no limit yet: the columns are filled in when the server's copy arrives
+  const all = await from.getAll<{ id: string; name: string; phone: string | null; limit_pesewas: number | null; days: number | null }>('SELECT * FROM customer ORDER BY name');
+  const entries = await from.getAll<Entry & { customer_id: string }>(
+    `SELECT s.customer_id, s.device_time AS at, p.amount_pesewas FROM sale s JOIN payment p ON p.sale_id = s.id AND p.method = 'credit'
+     UNION ALL SELECT s.customer_id, r.device_time, -r.credit_pesewas FROM sale_return r JOIN sale s ON s.id = r.sale_id WHERE r.credit_pesewas > 0
+     UNION ALL SELECT customer_id, device_time, CASE kind WHEN 'opening' THEN amount_pesewas ELSE -amount_pesewas END FROM debt_entry`);
+  const today = now().slice(0, 10);
+  return all.map(c => ({ ...c, phone: c.phone ?? '', limit_pesewas: c.limit_pesewas ?? 0, days: c.days ?? 30,
+    ...debtState(entries.filter(e => e.customer_id === c.id), c.days ?? 30, today) }));
+}
+
+export async function addCustomer(name: string, phone: string) {
+  const id = uuidv7();
+  await insert(db, 'customer', { id, name, phone });
+  return id;
+}
+export const repay = (customerId: string, method: 'cash' | 'momo' | 'card', amount: number, reference: string, by: { staffId: string; shiftId: string }) =>
+  insert(db, 'debt_entry', { id: uuidv7(), customer_id: customerId, kind: 'payment', method, amount_pesewas: amount, reference, till_id: till!.id, staff_id: by.staffId, shift_id: by.shiftId, device_time: now() });
+
+export type Momo = { status: 'pending' | 'code' | 'paid' | 'failed'; message: string };
+
+/** The server answered, and said no. Any other failure means nothing is known. */
+export class MomoRefused extends Error {}
+
+/** MoMo requests go straight to the server: they need the internet, and nothing about them waits in the queue. */
+async function momoCall(path: string, body?: object): Promise<Momo> {
+  const res = await fetch(`${API}/till/momo${path}`, {
+    method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), signal: AbortSignal.timeout(30_000),
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${await getToken()}` },
+  });
+  if (res.status === 401) token = null;
+  const got = await res.json();
+  if (!res.ok) throw new MomoRefused(got.error ?? 'The server did not answer.');
+  return got as Momo;
+}
+export const momoAsk = (id: string, amount: number, phone: string, network: string) => momoCall('', { id, amount, phone, network });
+export const momoStatus = (id: string) => momoCall(`/${id}`);
+export const momoCode = (id: string, code: string) => momoCall(`/${id}/code`, { code });
 
 export type SoldLineRow = SoldLine & { id: string; product_id: string; name: string; unit_price_pesewas: number; returned: number; photo: string | null };
 
@@ -172,11 +229,23 @@ export async function completeReturn(saleId: string, picks: { line: SoldLineRow;
       lines.push({ id: uuidv7(), return_id: id, sale_line_id: p.line.id, qty: p.qty, restock: p.restock, ...refundFor(p.line, n, p.qty) });
     }
     const refund = lines.reduce((s, l) => s + l.amount_pesewas, 0);
-    await insert(tx, 'sale_return', { id, till_id: me.id, sale_id: saleId, return_no: returnNo, reason, refund_pesewas: refund,
+    const { credit_pesewas } = await refundSplit(tx, saleId, refund);
+    await insert(tx, 'sale_return', { id, till_id: me.id, sale_id: saleId, return_no: returnNo, reason, refund_pesewas: refund, credit_pesewas,
       staff_id: by.staffId, shift_id: by.shiftId, approved_by: by.approvedBy, device_time: at });
     for (const l of lines) await insert(tx, 'sale_return_line', l);
-    return { returnNo, refund, at };
+    return { returnNo, refund, credit: credit_pesewas, at };
   });
+}
+
+/** How much of a refund comes off the customer's debt, and how much is handed over. */
+export async function refundSplit(from: Reader, saleId: string, refund: number) {
+  const s = await from.getOptional<{ customer_id: string | null; left: number }>(
+    `SELECT customer_id,
+       (SELECT coalesce(sum(amount_pesewas), 0) FROM payment WHERE sale_id = sale.id AND method = 'credit')
+       - (SELECT coalesce(sum(credit_pesewas), 0) FROM sale_return WHERE sale_id = sale.id) AS left
+     FROM sale WHERE id = ?`, [saleId]);
+  const who = s?.customer_id ? (await customers(from)).find(c => c.id === s.customer_id) : undefined;
+  return { ...splitRefund(refund, s?.left ?? 0, who?.owes_pesewas ?? 0), name: who?.name ?? '' };
 }
 
 /** A delivery, write-off or count: one record and its lines, sent together. */
@@ -190,7 +259,7 @@ export async function saveStock(kind: 'delivery' | 'writeoff' | 'count', staffId
 }
 
 /** Column names come from our own code, never from input. */
-function insert(tx: { execute: (sql: string, values: unknown[]) => Promise<unknown> }, table: 'sale' | 'sale_line' | 'payment' | 'shift' | 'cash_movement' | 'shift_close' | 'till_event' | 'sale_return' | 'sale_return_line' | 'stock_doc' | 'stock_doc_line', row: Record<string, string | number | boolean | null>) {
+function insert(tx: { execute: (sql: string, values: unknown[]) => Promise<unknown> }, table: 'sale' | 'sale_line' | 'payment' | 'shift' | 'cash_movement' | 'shift_close' | 'till_event' | 'sale_return' | 'sale_return_line' | 'stock_doc' | 'stock_doc_line' | 'customer' | 'debt_entry', row: Record<string, string | number | boolean | null>) {
   const columns = Object.keys(row);
   return tx.execute(`INSERT INTO ${table} (${columns.join()}) VALUES (${columns.map(() => '?').join()})`,
     Object.values(row).map(v => (typeof v === 'boolean' ? Number(v) : v)));

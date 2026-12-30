@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import pg from 'pg';
 import { uuidv7 } from 'uuidv7';
 import { GHANA_RATES, hashPin, recordSale, type PriceLine } from '../packages/domain/src/index.ts';
+import { startFakePaystack } from '../scripts/fake-paystack.mjs';
 import { startNetwork } from '../scripts/net.mjs';
 import { startServers } from '../scripts/servers.mjs';
 import { createOwner } from '../apps/api/src/owner.ts';
@@ -168,7 +169,12 @@ export class Device {
 }
 
 export const test = base.extend<{ net: Net; sql: pg.Client; device: (code?: string) => Device }, { servers: void }>({
-  servers: [async ({}, use: (value: void) => Promise<void>) => { const stop = await startServers(); await use(); stop(); }, { scope: 'worker', auto: true }],
+  servers: [async ({}, use: (value: void) => Promise<void>) => {
+    // tests never reach the real Paystack
+    const fake = await startFakePaystack();
+    process.env.PAYSTACK_URL = fake.url;
+    const stop = await startServers(); await use(); stop(); await fake.close();
+  }, { scope: 'worker', auto: true }],
   net: async ({}, use) => { const n = await startNetwork(); await use(n); await n.close(); },
   sql: async ({}, use) => {
     const db = new pg.Client({ host: '127.0.0.1', port: 55432, database: 'counter', user: 'postgres', password: process.env.PG_ADMIN_PASSWORD });
@@ -182,7 +188,7 @@ export const test = base.extend<{ net: Net; sql: pg.Client; device: (code?: stri
     // Test reset only. DELETE, because a TRUNCATE did not reach tills through PowerSync.
     // 'replica' switches off the append-only triggers for this one session.
     await db.query(`SET session_replication_role = replica;
-      DELETE FROM audit_event; DELETE FROM enrolment_code; DELETE FROM till_credential; DELETE FROM stock_count_decision; DELETE FROM stock_movement; DELETE FROM stock_doc_line; DELETE FROM stock_doc; DELETE FROM sale_return_line; DELETE FROM sale_return; DELETE FROM sale_flag; DELETE FROM till_event; DELETE FROM cash_movement; DELETE FROM shift_close; DELETE FROM shift; DELETE FROM payment; DELETE FROM stock_movement; DELETE FROM sale_line; DELETE FROM sale; DELETE FROM rejected_write; DELETE FROM staff; DELETE FROM product_size; DELETE FROM product_photo;
+      DELETE FROM momo_decision; DELETE FROM momo_charge; DELETE FROM payment_account; DELETE FROM debt_entry; DELETE FROM customer; DELETE FROM audit_event; DELETE FROM enrolment_code; DELETE FROM till_credential; DELETE FROM stock_count_decision; DELETE FROM stock_movement; DELETE FROM stock_doc_line; DELETE FROM stock_doc; DELETE FROM sale_return_line; DELETE FROM sale_return; DELETE FROM sale_flag; DELETE FROM till_event; DELETE FROM cash_movement; DELETE FROM shift_close; DELETE FROM shift; DELETE FROM payment; DELETE FROM stock_movement; DELETE FROM sale_line; DELETE FROM sale; DELETE FROM rejected_write; DELETE FROM staff; DELETE FROM product_size; DELETE FROM product_photo;
       UPDATE product SET low_at = 0 WHERE low_at <> 0;
       DELETE FROM product WHERE business_id = '${SHOP}' AND name LIKE 'Test %';
       DELETE FROM till WHERE business_id = '${SHOP}' AND id NOT IN ('${tillId('MAD-1')}', '${tillId('MAD-2')}');

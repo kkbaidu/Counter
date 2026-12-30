@@ -1,9 +1,9 @@
 // Goods coming back (approved mock-up, pos-brief/mockups/stock.html). The sale is never changed.
 import { refundFor, RETURN_REASONS } from '@counter/domain';
 import { useEffect, useState } from 'react';
-import { completeReturn, db, till, type SoldLineRow } from '../db.ts';
+import { completeReturn, db, refundSplit, till, type SoldLineRow } from '../db.ts';
 import { Icon, Note, useEnter } from '../ui.tsx';
-import { money } from './pay.tsx';
+import { money, paidAs } from './pay.tsx';
 import { Photo } from './photo.tsx';
 import { PinCheck } from './staff.tsx';
 import type { Person, State } from './use-till.ts';
@@ -50,14 +50,20 @@ function Pick({ sale, state, me, shiftId, onBack, onDone }: { sale: Found; state
   const [reason, setReason] = useState('');
   const [approving, setApproving] = useState(false);
   const [problem, setProblem] = useState('');
+  const [paid, setPaid] = useState('');
+  const [split, setSplit] = useState({ cash_pesewas: 0, credit_pesewas: 0, name: '' });
   useEffect(() => {
+    void db.getAll<{ method: 'cash' | 'momo' | 'card' | 'credit'; confirmed: number }>('SELECT method, confirmed FROM payment WHERE sale_id = ?', [sale.id])
+      .then(all => setPaid([...new Set(all.map(p => paidAs({ method: p.method, confirmed: !!p.confirmed }).replace(/^./, c => c.toLowerCase())))].join(' and ').replace('moMo', 'MoMo')));
     void db.getAll<SoldLineRow>(
       `SELECT l.*, p.photo, (SELECT coalesce(sum(qty), 0) FROM sale_return_line r WHERE r.sale_line_id = l.id) AS returned
        FROM sale_line l LEFT JOIN product p ON p.id = l.product_id WHERE l.sale_id = ? ORDER BY l.line_no`, [sale.id]).then(setLines);
   }, [sale.id]);
+  const total = lines?.reduce((s, l) => s + (take[l.id] ? refundFor(l, l.returned, take[l.id]!).amount_pesewas : 0), 0) ?? 0;
+  useEffect(() => { void refundSplit(db, sale.id, total).then(setSplit); }, [sale.id, total]);
   if (!lines) return <div className="work" />;
   const picks = lines.filter(l => take[l.id]).map(l => ({ line: l, qty: take[l.id]!, restock: !damaged[l.id] }));
-  const refund = picks.reduce((s, p) => s + refundFor(p.line, p.line.returned, p.qty).amount_pesewas, 0);
+  const refund = total, cash = refund - split.credit_pesewas;
   async function save(approver: Person) {
     setApproving(false);
     try {
@@ -69,7 +75,7 @@ function Pick({ sale, state, me, shiftId, onBack, onDone }: { sale: Found; state
   }
   return <div className="work"><div className="stack">
     <button className="chip" onClick={onBack}><Icon name="arrow-left" /> All sales</button>
-    <div><h1>{sale.receipt_no}</h1><p className="muted">{when(sale.device_time)}{sale.who && ` · sold by ${sale.who}`} · paid in cash, {money(sale.total_pesewas)}</p></div>
+    <div><h1>{sale.receipt_no}</h1><p className="muted">{when(sale.device_time)}{sale.who && ` · sold by ${sale.who}`}{paid && ` · paid by ${paid}`}, {money(sale.total_pesewas)}</p></div>
     <div className="cols"><section className="stack">
       <button onClick={() => setTake(Object.fromEntries(lines.map(l => [l.id, l.qty - l.returned])))}><Icon name="receipt" /> Return the whole sale</button>
       <div className="slist">{lines.map(l => { const left = l.qty - l.returned, n = take[l.id] ?? 0; return <div className={`sitem row4 ${left ? '' : 'done-already'}`} key={l.id}>
@@ -81,12 +87,13 @@ function Pick({ sale, state, me, shiftId, onBack, onDone }: { sale: Found; state
           <button aria-pressed={!damaged[l.id]} onClick={() => setDamaged({ ...damaged, [l.id]: false })}><Icon name="arrow-counter-clockwise" /> Back on the shelf</button>
           <button aria-pressed={!!damaged[l.id]} onClick={() => setDamaged({ ...damaged, [l.id]: true })}><Icon name="warning" /> Damaged, don’t sell</button></div>}
       </div>; })}</div></section>
-      <section className="card stack side"><span className="muted">Give back in cash</span><p className="due" id="refund">{money(refund)}</p>
+      <section className="card stack side"><span className="muted">Give back in cash</span><p className="due" id="refund">{money(cash)}</p>
+        {split.credit_pesewas > 0 && <Note icon="notebook">{money(split.credit_pesewas)} comes off what {split.name} owes.</Note>}
         <b>Why is it coming back?</b><div className="chips">{RETURN_REASONS.map(r => <button key={r} aria-pressed={reason === r} onClick={() => setReason(r)}>{r}</button>)}</div>
         <button className="primary charge" disabled={!picks.length || !reason} onClick={() => setApproving(true)}><Icon name="lock-key" />Manager approval</button>
         <p className="muted small">{!picks.length ? 'Choose what is coming back.' : !reason ? 'Choose a reason.' : 'The original sale stays as it was. The return is a new record.'}</p>
         {problem && <Note kind="bad" icon="warning-circle">{problem}</Note>}</section></div></div>
-    {approving && <PinCheck title="Manager approval" people={state.people.filter(p => p.role === 'manager')} intro={`Give back ${money(refund)}.`}
+    {approving && <PinCheck title="Manager approval" people={state.people.filter(p => p.role === 'manager')} intro={`Give back ${money(cash)}${split.credit_pesewas ? `, and take ${money(split.credit_pesewas)} off the debt` : ''}.`}
       onClose={() => setApproving(false)} onRight={m => void save(m)} />}
   </div>;
 }
@@ -97,15 +104,16 @@ function Receipt({ done, state, me, onClose }: { done: Done; state: State; me: P
   const by = `Reason: ${done.reason} · Served by ${me.name} · Approved by ${done.approver}`;
   const title = `Return ${done.returnNo}, ${when(done.at)}, for sale ${done.sale.receipt_no}`;
   function share() {
-    const text = [heading, title, '', ...rows.map(([k, v]) => `${k}  ${v}`), '', `Given back in cash  ${money(done.refund)}`, by].join('\n');
+    const text = [heading, title, '', ...rows.map(([k, v]) => `${k}  ${v}`), '', ...(done.credit ? [`Off the debt  ${money(done.credit)}`] : []), `Given back in cash  ${money(done.refund - done.credit)}`, by].join('\n');
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
   }
   return <div className="work"><div className="narrow stack center">
-    <p className="note"><Icon name="check-circle" /><span>Return saved. Give the customer <b>{money(done.refund)}</b> from the drawer.</span></p>
+    <p className="note"><Icon name="check-circle" /><span>Return saved.{done.refund > done.credit && <> Give the customer <b>{money(done.refund - done.credit)}</b> from the drawer.</>}{done.credit > 0 && ` ${money(done.credit)} came off their debt.`}</span></p>
     {state.sync.state === 'offline' && <Note kind="warn" icon="cloud-slash">No internet. The return reaches the owner later.</Note>}
     <div className="receipt paper"><b>{heading}</b><span className="muted">{title}</span><hr />
       {rows.map(([k, v]) => <div className="sum" key={k}><span>{k}</span><span>{v}</span></div>)}<hr />
-      <div className="sum strong"><span>Given back in cash</span><span>{money(done.refund)}</span></div><span className="muted">{by}</span></div>
+      {done.credit > 0 && <div className="sum"><span>Off the debt</span><span>{money(done.credit)}</span></div>}
+      <div className="sum strong"><span>Given back in cash</span><span>{money(done.refund - done.credit)}</span></div><span className="muted">{by}</span></div>
     <div className="row"><button onClick={() => window.print()}><Icon name="printer" />Print</button><button onClick={share}><Icon name="whatsapp-logo" />WhatsApp</button></div>
     <button className="primary charge" onClick={onClose}>Done</button></div></div>;
 }

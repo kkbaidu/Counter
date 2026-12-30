@@ -17,6 +17,9 @@ function explain(f: Flag) {
   if (f.reason === 'nobody was signed in') return 'Sold with nobody signed in.';
   if (f.reason.startsWith('discount without')) return 'A discount was given without a manager’s approval.';
   if (f.reason.startsWith('return without')) return 'Goods were taken back without a manager’s approval.';
+  if (f.reason.startsWith('MoMo not confirmed')) return 'Recorded as a MoMo request that was never confirmed. Check your statement.';
+  if (f.reason.startsWith('credit over')) return 'Sold on credit over the limit, or to someone late, without a manager’s approval.';
+  if (f.reason.startsWith('cash given back')) return 'Cash was given back for goods the customer still owed for.';
   return f.reason;
 }
 

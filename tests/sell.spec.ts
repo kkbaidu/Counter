@@ -74,7 +74,7 @@ test('the server refuses a sale whose cash does not cover it', async ({ net, sql
 
   expect(await send(pay({ amount_pesewas: 1499 }))).toMatchObject({ status: 'rejected', reason: 'payment does not cover the sale' });
   expect(await send(pay({ amount_pesewas: -1 }))).toMatchObject({ status: 'rejected' });
-  expect(await send(pay({ method: 'momo' }))).toMatchObject({ status: 'rejected', reason: 'only cash can be taken so far' });
+  expect(await send(pay({ method: 'cheque' }))).toMatchObject({ status: 'rejected', reason: 'unknown way of paying' });
   expect(await send(ops => ops.slice(0, -1))).toMatchObject({ status: 'rejected', reason: 'payment does not cover the sale' });
   expect((await sql.query('SELECT 1 FROM sale UNION ALL SELECT 1 FROM payment')).rowCount).toBe(0);
 });

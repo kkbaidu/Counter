@@ -7,7 +7,7 @@ import { money } from './pay.tsx';
 import { Update } from './update.tsx';
 import type { Person, State } from './use-till.ts';
 
-const Face = ({ person, small }: { person: Person; small?: boolean }) =>
+export const Face = ({ person, small }: { person: { name: string }; small?: boolean }) =>
   <span className={`face ${small ? 'small' : ''}`} style={{ ['--h' as string]: [...person.name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7) }} aria-hidden="true">{person.name[0]}</span>;
 const ICONS = { synced: 'cloud-check', waiting: 'cloud-arrow-up', offline: 'cloud-slash', problem: 'warning' };
 const ROLE = { cashier: 'Cashier', manager: 'Manager', stock_keeper: 'Stock keeper' };

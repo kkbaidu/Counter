@@ -51,7 +51,9 @@ export function staffRoutes(routes: Hono<Env>, pools: Pools, ownerOnly: Middlewa
        c.counted_pesewas::int AS counted,
        (s.float_pesewas
          + coalesce((SELECT sum(total_pesewas) FROM sale WHERE shift_id = s.id), 0)
-         - coalesce((SELECT sum(refund_pesewas) FROM sale_return WHERE shift_id = s.id), 0)
+         - coalesce((SELECT sum(p.amount_pesewas) FROM payment p JOIN sale x ON x.id = p.sale_id WHERE x.shift_id = s.id AND p.method <> 'cash'), 0)
+         - coalesce((SELECT sum(refund_pesewas - credit_pesewas) FROM sale_return WHERE shift_id = s.id), 0)
+         + coalesce((SELECT sum(amount_pesewas) FROM debt_entry WHERE shift_id = s.id AND method = 'cash'), 0)
          + coalesce((SELECT sum(CASE direction WHEN 'in' THEN amount_pesewas ELSE -amount_pesewas END) FROM cash_movement WHERE shift_id = s.id), 0))::int AS expected
      FROM shift s JOIN till t ON t.id = s.till_id JOIN staff k ON k.id = s.staff_id
      LEFT JOIN shift_close c ON c.shift_id = s.id LEFT JOIN staff e ON e.id = c.closed_by
@@ -70,6 +72,8 @@ export function staffRoutes(routes: Hono<Env>, pools: Pools, ownerOnly: Middlewa
            CASE d.kind WHEN 'writeoff' THEN (SELECT string_agg(p.name, ', ') FROM stock_doc_line l JOIN product p ON p.id = l.product_id WHERE l.doc_id = d.id) || ', ' || lower(d.reason)
              ELSE (SELECT count(*)::text FROM stock_doc_line WHERE doc_id = d.id) END
          FROM stock_doc d JOIN till t ON t.id = d.till_id LEFT JOIN staff k ON k.id = d.staff_id
+       UNION ALL SELECT d.device_time, 'repaid', k.name, c.name, t.code, d.amount_pesewas::int, d.method
+         FROM debt_entry d JOIN customer c ON c.id = d.customer_id JOIN till t ON t.id = d.till_id LEFT JOIN staff k ON k.id = d.staff_id
        UNION ALL SELECT a.at, 'owner', NULL, NULL, t.code, NULL, a.action FROM audit_event a LEFT JOIN till t ON t.id = a.till_id
      ) x ORDER BY at DESC LIMIT 100`)));
 }

@@ -1,10 +1,14 @@
 import { emitKeypressEvents } from 'node:readline';
+import { startFakePaystack } from './fake-paystack.mjs';
 import { startNetwork } from './net.mjs';
 import { startServers } from './servers.mjs';
 import { hash, newCode, plain } from '../apps/api/src/secrets.ts';
 import pg from 'pg';
 
 process.loadEnvFile(new URL('../.env', import.meta.url));
+// with this, MoMo requests go to a stand-in on this computer instead of Paystack
+const pretend = process.argv.includes('--pretend-momo');
+if (pretend) process.env.PAYSTACK_URL = (await startFakePaystack()).url;
 const stop = await startServers();
 const network = await startNetwork();
 const db = new pg.Client({ host: '127.0.0.1', port: 55432, database: 'counter', user: 'postgres', password: process.env.PG_ADMIN_PASSWORD });
@@ -24,7 +28,10 @@ console.log(`
   Till 2:  http://localhost:5190/?till=MAD-2   code ${codes[1]}
 
   A till asks for its code the first time only.
-
+${pretend ? `
+  MoMo is pretend. Under MoMo in the owner screens, save any key that starts sk_test_.
+  A number ending 2 asks for the code 1234, 3 is declined, 4 is never approved.
+` : ''}
   Owner screens:  http://localhost:5190/office.html
 
   c = cut or restore the internet     l = lose the reply to the next upload

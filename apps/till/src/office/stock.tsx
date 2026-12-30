@@ -16,14 +16,14 @@ type Props = { businessId: string; onSignOut: () => void };
 const when = (at: string) => new Date(at).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 /** One thing from the server, and a way to change it. */
-function useStock<T>(path: string, { businessId, onSignOut }: Props) {
+export function useServer<T>(path: string, { businessId, onSignOut }: Props) {
   const [data, setData] = useState<T | null>(null);
   const [problem, setProblem] = useState('');
   const online = useOnline();
   /** Returns whether it worked. */
   const send = useCallback(async (to: string, body?: object) => {
     try {
-      const r = await call(body ? to : `${to}?businessId=${businessId}`, body && { businessId, ...body });
+      const r = await call(body ? to : `${to}${to.includes('?') ? '&' : '?'}businessId=${businessId}`, body && { businessId, ...body });
       if (r.status === 401) { onSignOut(); return false; }
       if (!r.ok) { setProblem(r.data?.error ?? 'That did not work. Try again.'); return false; }
       setProblem('');
@@ -45,7 +45,7 @@ const statusOf = (p: Product) => stockStatus(p.have, p.lowAt, p.counted);
 const ORDER = { out: 0, low: 1, ok: 2, uncounted: 3 };
 
 export function StockPage(props: Props) {
-  const { data, note } = useStock<Stock>('/owner/stock', props);
+  const { data, note } = useServer<Stock>('/owner/stock', props);
   const list = useEnter<HTMLDivElement>('.sitem', !!data);
   const products = [...data?.products ?? []].sort((a, b) => ORDER[statusOf(a)] - ORDER[statusOf(b)]);
   const n = (s: string) => products.filter(p => statusOf(p) === s).length;
@@ -84,7 +84,7 @@ const MOVES: Record<string, [string, string]> = {
 };
 
 export function ProductStock({ id, ...props }: Props & { id: string }) {
-  const { data, load, send, online, note } = useStock<One>(`/owner/stock/${id}`, props);
+  const { data, load, send, online, note } = useServer<One>(`/owner/stock/${id}`, props);
   const [low, setLow] = useState<string | null>(null);
   const [adjusting, setAdjusting] = useState(false);
   if (!data) return <><Back />{note}</>;
@@ -138,7 +138,7 @@ function Adjust({ product, onSave, onClose }: { product: Product; onSave: (qty: 
 }
 
 export function ReceiveStock(props: Props) {
-  const { data, send, online, note } = useStock<Stock>('/owner/stock', props);
+  const { data, send, online, note } = useServer<Stock>('/owner/stock', props);
   // one id for this delivery, so pressing twice adds it once
   const [id] = useState(() => crypto.randomUUID());
   const items: Item[] = data?.products.map(p => ({ id: p.id, name: p.name, photo: p.photo, barcodes: [p.barcode], sizes: p.sizes })) ?? [];
@@ -148,7 +148,7 @@ export function ReceiveStock(props: Props) {
 }
 
 export function CheckCount({ id, ...props }: Props & { id: string }) {
-  const { data, send, online, note } = useStock<CountDoc>(`/owner/counts/${id}`, props);
+  const { data, send, online, note } = useServer<CountDoc>(`/owner/counts/${id}`, props);
   const [busy, setBusy] = useState(false);
   if (!data) return <><Back />{note}</>;
   const differ = data.lines.filter(l => l.counted !== l.expected);

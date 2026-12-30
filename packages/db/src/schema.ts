@@ -95,6 +95,7 @@ export const sale = pgTable('sale', {
   deviceTime: at('device_time'), receivedAt: at('received_at').defaultNow(),
   // no foreign keys: a sale that happened is kept, and flagged, whatever it names
   staffId: uuid('staff_id'), shiftId: uuid('shift_id'), approvedBy: uuid('approved_by'),
+  customerId: uuid('customer_id'), // who owes, when any of it is on credit
 }, t => [
   unique().on(t.businessId, t.receiptNo), unique().on(t.businessId, t.id),
   foreignKey({ columns: [t.businessId, t.branchId], foreignColumns: [branch.businessId, branch.id] }),
@@ -130,6 +131,8 @@ export const saleLine = pgTable('sale_line', {
 export const payment = pgTable('payment', {
   id: uuid('id').primaryKey(), businessId: businessId(), saleId: uuid('sale_id').notNull(),
   method: text('method').notNull(), amountPesewas: money('amount_pesewas'),
+  reference: text('reference'), // the MoMo request, the transaction ID typed in, or the card slip
+  confirmed: boolean('confirmed').notNull().default(false), // the provider said so; only the server sets it
 }, t => [
   foreignKey({ columns: [t.businessId, t.saleId], foreignColumns: [sale.businessId, sale.id] }),
   check('payment_method', sql`method IN ('cash', 'momo', 'card', 'credit')`),
@@ -235,12 +238,14 @@ export const saleReturn = pgTable('sale_return', {
   returnNo: text('return_no').notNull(), reason: text('reason').notNull(), refundPesewas: money('refund_pesewas'),
   // no foreign keys, as on a sale: the money has left the drawer whoever it names
   staffId: uuid('staff_id'), shiftId: uuid('shift_id'), approvedBy: uuid('approved_by'),
+  creditPesewas: money('credit_pesewas').default(0), // taken off what the customer owes, not handed over
   deviceTime: at('device_time'), receivedAt: at('received_at').defaultNow(),
 }, t => [
   unique().on(t.businessId, t.id), unique().on(t.businessId, t.returnNo),
   foreignKey({ columns: [t.businessId, t.tillId], foreignColumns: [till.businessId, till.id] }),
   foreignKey({ columns: [t.businessId, t.saleId], foreignColumns: [sale.businessId, sale.id] }),
   check('sale_return_refund', sql`refund_pesewas >= 0`),
+  check('sale_return_credit', sql`credit_pesewas BETWEEN 0 AND refund_pesewas`),
 ]);
 
 export const saleReturnLine = pgTable('sale_return_line', {
@@ -284,3 +289,50 @@ export const stockCountDecision = pgTable('stock_count_decision', {
   foreignKey({ columns: [t.businessId, t.docId], foreignColumns: [stockDoc.businessId, stockDoc.id] }),
   check('stock_count_decision_kind', sql`decision IN ('corrected', 'recount')`),
 ]);
+
+// People who may buy now and pay later. Never deleted: sales refer to them.
+export const customer = pgTable('customer', {
+  id: uuid('id').primaryKey(), businessId: businessId(), name: text('name').notNull(), phone: text('phone').notNull().default(''),
+  limitPesewas: money('limit_pesewas').default(0), days: integer('days').notNull().default(30), // how long they have to pay
+  createdAt: at('created_at').defaultNow(),
+}, t => [
+  unique().on(t.businessId, t.id),
+  check('customer_limit', sql`limit_pesewas >= 0 AND days BETWEEN 1 AND 365`),
+]);
+
+// Repayments, and what was owed before Counter. Sales and returns on credit are read from their own records.
+export const debtEntry = pgTable('debt_entry', {
+  id: uuid('id').primaryKey(), businessId: businessId(), customerId: uuid('customer_id').notNull(),
+  kind: text('kind').notNull(), method: text('method').notNull().default(''), amountPesewas: money('amount_pesewas'),
+  reference: text('reference').notNull().default(''),
+  tillId: uuid('till_id'), staffId: uuid('staff_id'), shiftId: uuid('shift_id'), userId: text('user_id'),
+  deviceTime: at('device_time'),
+}, t => [
+  foreignKey({ columns: [t.businessId, t.customerId], foreignColumns: [customer.businessId, customer.id] }),
+  check('debt_entry_amount', sql`amount_pesewas > 0`),
+  check('debt_entry_kind', sql`(kind = 'opening' AND method = '') OR (kind = 'payment' AND method IN ('cash', 'momo', 'card'))`),
+]);
+
+// A request for money sent to a customer's phone. Kept by the server; tills only ask about it.
+export const momoCharge = pgTable('momo_charge', {
+  id: uuid('id').primaryKey(), businessId: businessId(), tillId: uuid('till_id').notNull(), amountPesewas: money('amount_pesewas'),
+  phone: text('phone').notNull(), network: text('network').notNull(), status: text('status').notNull(), message: text('message').notNull().default(''),
+  createdAt: at('created_at').defaultNow(), updatedAt: at('updated_at').defaultNow(),
+}, t => [
+  unique().on(t.businessId, t.id),
+  foreignKey({ columns: [t.businessId, t.tillId], foreignColumns: [till.businessId, till.id] }),
+  check('momo_charge_status', sql`status IN ('pending', 'code', 'paid', 'failed')`),
+  check('momo_charge_amount', sql`amount_pesewas > 0`),
+]);
+
+// What the owner found when checking MoMo money against their own statement.
+export const momoDecision = pgTable('momo_decision', {
+  id: uuid('id').primaryKey().defaultRandom(), businessId: businessId(), refId: uuid('ref_id').notNull().unique(), // a payment, repayment or charge
+  decision: text('decision').notNull(), userId: text('user_id').notNull(), at: at('at').defaultNow(),
+}, () => [check('momo_decision_kind', sql`decision IN ('found', 'missing', 'refunded')`)]);
+
+// The shop's own provider key, encrypted. Never sent to a till or back to a browser.
+export const paymentAccount = pgTable('payment_account', {
+  businessId: uuid('business_id').primaryKey().references(() => business.id),
+  secretEnc: text('secret_enc').notNull(), last4: text('last4').notNull(), updatedAt: at('updated_at').defaultNow(),
+});

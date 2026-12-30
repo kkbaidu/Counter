@@ -2,6 +2,7 @@ import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { makeAuth } from './auth.ts';
+import { momoRoutes, webhookRoutes } from './momo.ts';
 import { connect, env } from './database.ts';
 import { photoRoutes } from './products.ts';
 import { ownerRoutes, tillFromToken, tillRoutes } from './tills.ts';
@@ -14,7 +15,9 @@ const app = new Hono();
 app.use('*', cors({ origin: ['http://localhost:5190'] }));
 app.on(['GET', 'POST'], '/api/auth/*', c => auth.handler(c.req.raw));
 app.route('/owner', ownerRoutes(pools, auth));
+app.route('/till/momo', momoRoutes(pools));
 app.route('/till', tillRoutes(pools));
+app.route('/paystack', webhookRoutes(pools));
 app.route('/photos', photoRoutes(pools));
 
 app.post('/upload', async c => {

@@ -64,6 +64,16 @@ On a till, **Returns** finds a sale by its receipt number. A manager’s PIN is 
 
 A person with the **Stock keeper** job signs in on a till to receive deliveries, count the shelves and write off stock. **Stock** in the owner screens shows what is left, each product’s history and the warning level, and takes deliveries and corrections. A count changes nothing until you accept it there. A product shows as “not counted yet” until it has had a delivery or an accepted count. Returns and the stock keeper need staff to be set up.
 
+## Money
+
+A till takes cash, MoMo, card or credit, or two of them for one sale. **Credit** on a till is the debt book: who owes, and taking a repayment. In the owner screens, **Today** and **Reports** show sales, how people paid, profit where costs are known and a CSV download; **Credit** sets limits and sends a reminder by WhatsApp; **MoMo** lists payments to check against your statement.
+
+MoMo requests go through the shop's own Paystack account, under **MoMo** then **Paystack**, with a test key only for now. They have not been tried against Paystack itself yet ([ADR 0009](docs/adr/0009-money.md)). To see the flow with a stand-in on your computer and no account:
+
+```bash
+pnpm demo --pretend-momo
+```
+
 ## Test
 
 ```bash

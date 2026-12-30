@@ -5,6 +5,8 @@ import '../base.css';
 import './sell.css';
 import '../staff.css';
 import '../stock.css';
+import '../money.css';
+import { Debts } from './debts.tsx';
 import { Returns } from './returns.tsx';
 import { Keeper, KEEPER_NAV, type KeeperView } from './stock.tsx';
 import { CashDialog, CloseShift, Gate, PinCheck } from './staff.tsx';
@@ -172,7 +174,7 @@ function Sell({ state, me, cart: [cart, setCart], active }: { state: State; me: 
       </div>
     </aside>
 
-    {dialog === 'pay' && priced && <Pay lines={cart} priced={priced} by={by} onClose={() => setDialog(null)}
+    {dialog === 'pay' && priced && <Pay lines={cart} priced={priced} by={by} state={state} onClose={() => setDialog(null)}
       onPaid={d => { setDialog(null); setCart([]); setOpen(false); setDone(d); }} />}
     {dialog === 'clear' && <Dialog title="Clear this sale?" onClose={() => setDialog(null)}>
       <p>All items will be removed.</p>
@@ -196,7 +198,7 @@ function App() {
   useEffect(() => { void (async () => setMayClear(!(await navigator.storage.persisted()) && !(await navigator.storage.persist())))(); }, []);
   // who is signed in is not remembered, so a restarted till is a locked till
   const [meId, setMe] = useState<string | null>(null);
-  const [view, setView] = useState<'sell' | 'cash' | 'count' | 'returns' | KeeperView>('sell');
+  const [view, setView] = useState<'sell' | 'cash' | 'count' | 'returns' | 'debts' | KeeperView>('sell');
   const [justClosed, setJustClosed] = useState(false);
   const cart = useState<Line[]>([]);
   if (!state) return <p className="empty">Opening…</p>;
@@ -221,6 +223,7 @@ function App() {
       {keeper ? KEEPER_NAV.map(([to, icon, label]) => <button key={to} aria-current={keeperView === to ? 'page' : undefined} onClick={() => setView(to)}><Icon name={icon} />{label}</button>) : <>
         <button aria-current={view === 'sell' || view === 'cash' ? 'page' : undefined} onClick={() => setView('sell')}><Icon name="basket" />Sell</button>
         {me && own && <><button aria-current={view === 'returns' ? 'page' : undefined} onClick={() => setView('returns')}><Icon name="arrow-u-up-left" />Returns</button>
+          <button aria-current={view === 'debts' ? 'page' : undefined} onClick={() => setView('debts')}><Icon name="notebook" />Credit</button>
           <button onClick={() => setView('cash')}><Icon name="money" />Drawer</button>
           <button aria-current={view === 'count' ? 'page' : undefined} onClick={() => setView('count')}><Icon name="flag-checkered" />Close</button></>}
       </>}
@@ -244,6 +247,7 @@ function App() {
         {!till ? <Enrol /> : (!me || own) && !keeper && <Sell state={state} me={me} cart={cart} active={view === 'sell' || view === 'cash'} />}
         {keeper && <Keeper state={state} me={me} view={keeperView} onView={setView} />}
         {view === 'returns' && me && own && <Returns state={state} me={me} shiftId={shift!.id} />}
+        {view === 'debts' && me && own && <Debts me={me} shiftId={shift!.id} />}
         {view === 'count' && !keeper && me && shift && <CloseShift shift={shift} me={me} offline={sync.state === 'offline'} onClosed={() => setJustClosed(true)} />}
         {view === 'cash' && !keeper && me && shift && <CashDialog shift={shift} me={me} onClose={() => setView('sell')} />}
       </main>

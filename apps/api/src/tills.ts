@@ -1,4 +1,5 @@
 // Enrolling tills, turning them off, and the short token an enrolled till works with.
+import { moneyRoutes } from './money.ts';
 import { productRoutes } from './products.ts';
 import { staffRoutes } from './staff.ts';
 import { stockRoutes } from './stock.ts';
@@ -130,6 +131,7 @@ export function ownerRoutes(pools: Pools, auth: ReturnType<typeof makeAuth>) {
   productRoutes(routes, pools, ownerOnly);
   staffRoutes(routes, pools, ownerOnly);
   stockRoutes(routes, pools, ownerOnly);
+  moneyRoutes(routes, pools, ownerOnly);
   return routes;
 }
 

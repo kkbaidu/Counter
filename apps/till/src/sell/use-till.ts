@@ -55,7 +55,7 @@ export function useTill() {
     }
     const stop = new AbortController();
     db.onChangeWithCallback({ onChange: () => void refresh() },
-      { tables: ['product', 'product_size', 'business', 'branch', 'tax_rate', 'sale', 'rejected_write', 'staff', 'shift', 'shift_close', 'sale_return', 'stock_movement', 'stock_count_decision', 'device', 'ps_crud'], rawTableNames: true, throttleMs: 100, signal: stop.signal } as any);
+      { tables: ['product', 'product_size', 'business', 'branch', 'tax_rate', 'sale', 'rejected_write', 'staff', 'shift', 'shift_close', 'sale_return', 'stock_movement', 'stock_count_decision', 'payment', 'customer', 'debt_entry', 'device', 'ps_crud'], rawTableNames: true, throttleMs: 100, signal: stop.signal } as any);
     const unlisten = db.registerListener({ statusChanged: () => void refresh() });
     void refresh().then(() => { if (till && !till.revoked) void connect(); });
     return () => { gone = true; stop.abort(); unlisten(); };

@@ -7,7 +7,7 @@ import { API, PRODUCT, SHOP, expect, saleOps, test as base, tillLogin } from './
 const OTHER = { business: uuidv7(), branch: uuidv7(), till: uuidv7(), product: uuidv7() };
 // every table that belongs to a business
 const TENANT = ['branch', 'till', 'product', 'sale', 'sale_line', 'payment', 'sale_flag', 'stock_movement', 'rejected_write',
-  'product_size', 'product_photo', 'staff', 'shift', 'cash_movement', 'shift_close', 'till_event', 'sale_return', 'sale_return_line', 'stock_doc', 'stock_doc_line', 'stock_count_decision', 'membership', 'till_credential', 'enrolment_code', 'audit_event'];
+  'product_size', 'product_photo', 'staff', 'shift', 'cash_movement', 'shift_close', 'till_event', 'sale_return', 'sale_return_line', 'stock_doc', 'stock_doc_line', 'stock_count_decision', 'membership', 'till_credential', 'enrolment_code', 'audit_event', 'customer', 'debt_entry', 'momo_charge', 'momo_decision', 'payment_account'];
 
 const test = base.extend<{ app: pg.Client }>({
   app: async ({ sql, request }, use) => {

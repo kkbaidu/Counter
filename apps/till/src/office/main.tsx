@@ -12,7 +12,9 @@ import './products.css';
 import '../staff.css';
 import { Activity, Shifts, Staff } from './staff.tsx';
 import '../stock.css';
+import '../money.css';
 import { CheckCount, ProductStock, ReceiveStock, StockPage } from './stock.tsx';
+import { ConnectPaystack, CreditPage, CustomerPage, More, MomoPage, Reports, Today } from './money.tsx';
 import { Tills } from './tills.tsx';
 import { Icon, Note } from '../ui.tsx';
 
@@ -20,6 +22,9 @@ type Screen =
   | { at: 'loading' | 'signin' | 'code' | 'unreachable' | 'not-owner' }
   | { at: 'setup' }
   | { at: 'tills'; business: Business; name: string };
+
+const PAGES = [['#today', 'house', 'Today'], ['#stock', 'stack', 'Stock'], ['#credit', 'notebook', 'Credit'], ['#reports', 'chart-bar', 'Reports'],
+  ['#momo', 'device-mobile', 'MoMo'], ['#tills', 'devices', 'Tills'], ['#products', 'package', 'Products'], ['#staff', 'users', 'Staff'], ['#shifts', 'money', 'Shifts'], ['#activity', 'list-checks', 'Activity']] as const;
 
 /** The frame around the signed-in pages. Which page is shown is in the address, so a reload stays put. */
 function Shop({ business, name, dark, onTheme, onSignOut }: { business: Business; name: string; dark: boolean; onTheme: () => void; onSignOut: () => void }) {
@@ -29,15 +34,16 @@ function Shop({ business, name, dark, onTheme, onSignOut }: { business: Business
     addEventListener('hashchange', changed);
     return () => removeEventListener('hashchange', changed);
   }, []);
-  const PAGES = [['#tills', 'devices', 'Tills'], ['#products', 'package', 'Products'], ['#stock', 'stack', 'Stock'], ['#staff', 'users', 'Staff'], ['#shifts', 'money', 'Shifts'], ['#activity', 'list-checks', 'Activity']] as const;
   // '#stock/receive', '#stock/<product>' and '#count/<id>' all sit under Stock
   const [first, second] = hash.split('/');
-  const page = first === '#count' ? '#stock' : PAGES.find(p => p[0] === first)?.[0] ?? '#tills';
+  const page = first === '#count' ? '#stock' : first === '#more' ? '#more' : PAGES.find(p => p[0] === first)?.[0] ?? '#today';
   const view = { businessId: business.id, onSignOut };
   return <div className="shell">
-    <nav className="nav" aria-label="Screens">
+    <nav className="nav many" aria-label="Screens">
       <span className="logo" aria-hidden="true"><Icon name="storefront" bold /></span>
-      {PAGES.map(([to, icon, label]) => <a key={to} href={to} aria-current={to === page ? 'page' : undefined}><Icon name={icon} />{label}</a>)}
+      {PAGES.map(([to, icon, label], i) => <a key={to} href={to} className={i > 3 ? 'not-phone' : undefined} aria-current={to === page ? 'page' : undefined}><Icon name={icon} />{label}</a>)}
+      {/* a phone has room for four screens and the rest */}
+      <a href="#more" className="only-phone" aria-current={page === '#more' ? 'page' : undefined}><Icon name="dots-three-outline" />More</a>
       <span className="avatar" title={`Signed in: ${name}`}>{name.slice(0, 1).toUpperCase()}</span>
     </nav>
     <div className="stage">
@@ -48,6 +54,11 @@ function Shop({ business, name, dark, onTheme, onSignOut }: { business: Business
       </header>
       <main><div className="page">
         {first === '#count' && second ? <CheckCount key={second} id={second} {...view} />
+          : page === '#today' ? <Today {...view} />
+          : page === '#credit' ? second ? <CustomerPage key={second} id={second} {...view} /> : <CreditPage {...view} />
+          : page === '#reports' ? <Reports {...view} />
+          : page === '#momo' ? second === 'paystack' ? <ConnectPaystack {...view} /> : <MomoPage {...view} />
+          : page === '#more' ? <More links={PAGES.slice(4)} />
           : page === '#stock' ? second === 'receive' ? <ReceiveStock {...view} /> : second ? <ProductStock key={second} id={second} {...view} /> : <StockPage {...view} />
           : page === '#products' ? <Catalogue {...view} /> : page === '#staff' ? <Staff {...view} /> : page === '#shifts' ? <Shifts {...view} />
           : page === '#activity' ? <Activity {...view} /> : <Tills business={business} onSignOut={onSignOut} />}

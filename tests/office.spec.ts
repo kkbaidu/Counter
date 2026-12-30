@@ -29,6 +29,7 @@ async function firstSignIn(page: Page, who: { email: string; password: string })
   await press(page, 'Turn on');
   await expect(page.locator('.codes li')).not.toHaveCount(0);
   await page.getByRole('button', { name: 'I’ve saved them' }).click();
+  await page.getByRole('link', { name: 'Tills' }).click(); // Today is what opens
   await expect(page.getByRole('heading', { name: 'Tills' })).toBeVisible();
   return secret;
 }
@@ -60,6 +61,7 @@ test('an owner sets up, adds a till, enrols it, turns it off and signs back in',
   await typeSignIn(page, owner);
   await page.getByLabel('6-digit code').fill(totp(secret));
   await press(page, 'Continue');
+  await page.getByRole('link', { name: 'Tills' }).click();
   await expect(card(page, 'Front counter')).toContainText('Turned off');
 });
 

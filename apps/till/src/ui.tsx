@@ -32,7 +32,9 @@ export function Dialog({ title, onClose, wide, children }: { title: string; onCl
     if (!ref.current?.open) ref.current?.showModal();
     ref.current?.querySelector<HTMLElement>('[data-focus]')?.focus({ preventScroll: true });
   }, []);
-  return <dialog ref={ref} className={wide ? 'wide' : ''} aria-labelledby="dtitle" onClose={onClose}>
+  // if the one who opened it keeps it (to ask "are you sure?"), it comes back after the browser shut it
+  const closed = () => { onClose(); setTimeout(() => { if (ref.current && !ref.current.open) ref.current.showModal(); }); };
+  return <dialog ref={ref} className={wide ? 'wide' : ''} aria-labelledby="dtitle" onClose={closed} onCancel={e => { e.preventDefault(); onClose(); }}>
     <div className="dhead"><h2 id="dtitle">{title}</h2>
       <button className="round" aria-label="Close" onClick={onClose}><Icon name="x" bold /></button></div>
     <div className="stack">{children}</div>

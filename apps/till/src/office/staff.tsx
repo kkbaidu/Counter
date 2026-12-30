@@ -116,6 +116,7 @@ function describe(e: Event): [string, string, boolean] {
     case 'pin_locked': return ['lock-simple', `${e.who}’s PIN was locked after 5 wrong tries`, true];
     case 'pin_unlocked': return ['lock-open', `${e.by} unlocked ${e.who}’s PIN`, false];
     case 'cash_out': return ['money', `${e.who} took out ${amount} (${e.text})`, false];
+    case 'repaid': return ['money', `${e.who ?? 'Someone'} took ${amount} from ${e.by} towards their debt, ${e.text === 'momo' ? 'by MoMo' : `by ${e.text}`}`, false];
     case 'return': return ['arrow-u-up-left', `${e.who ?? 'Someone'} took back goods, ${amount} (${e.text}), approved by ${e.by ?? 'nobody'}`, !e.by];
     case 'stock_delivery': return ['truck', `${e.who ?? 'Someone'} received a delivery, ${e.amount} items`, false];
     case 'stock_writeoff': return ['trash', `${e.who ?? 'Someone'} wrote off ${e.amount} (${e.text})`, true];
