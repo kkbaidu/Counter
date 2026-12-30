@@ -6,7 +6,7 @@ import { Dialog, Icon, Note } from '../ui.tsx';
 import { Photo } from './photo.tsx';
 import type { Shop } from './use-till.ts';
 
-export type Line = CartLine & { photo: string | null };
+export type Line = CartLine & { key: string; photo: string | null };
 export type Done = Awaited<ReturnType<typeof completeSale>> & { lines: Line[]; priced: PricedSale };
 
 export const money = (p: number) => 'GH₵' + Math.floor(p / 100).toLocaleString('en-GH') + '.' + String(p % 100).padStart(2, '0');
@@ -53,7 +53,7 @@ export function Pay({ lines, priced, onPaid, onClose }:
   return <Dialog title="Payment" onClose={onClose} wide>
     <div className="pay">
       <section className="order"><h2>Order</h2>
-        <div className="items">{lines.map(l => <div className="item" key={l.product_id}><Photo src={l.photo} />
+        <div className="items">{lines.map(l => <div className="item" key={l.key}><Photo src={l.photo} />
           <span>{l.name}<br /><span className="muted small">{l.qty} × {money(l.unit_price_pesewas)}</span></span><b>{money(l.qty * l.unit_price_pesewas)}</b></div>)}</div>
         <div className="dueblock"><p className="muted">Amount due</p><p className="due">{money(total)}</p></div></section>
       <form className="stack" onSubmit={e => { e.preventDefault(); void complete(); }}>
@@ -81,7 +81,7 @@ export function Receipt({ done, branch, offline, onClose }: { done: Done; branch
     <div className="receipt"><b>{settings.name}{branch && `, ${branch}`}</b>
       {settings.vat_registered && settings.tin && <span>TIN {settings.tin}</span>}
       <span className="muted">Receipt {done.receipt} · {when}</span><hr />
-      {done.lines.map(l => row(`${l.qty} × ${l.name}`, money(l.qty * l.unit_price_pesewas)))}<hr />
+      {done.lines.map(l => <div className="sum" key={l.key}><span>{l.qty} × {l.name}</span><span>{money(l.qty * l.unit_price_pesewas)}</span></div>)}<hr />
       {taxRows(priced, settings, done.at.slice(0, 10)).map(([k, v]) => row(k, money(v)))}
       {row('Total', money(sale.total_pesewas), true)}
       {row('Cash', money(done.cash))}

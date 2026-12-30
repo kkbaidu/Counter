@@ -1,4 +1,5 @@
 // Enrolling tills, turning them off, and the short token an enrolled till works with.
+import { productRoutes } from './products.ts';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { jwtVerify, SignJWT } from 'jose';
 import type pg from 'pg';
@@ -14,6 +15,7 @@ const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const key = () => Buffer.from(env('PS_JWT_K'), 'base64url');
 
 type Pools = { app: pg.Pool; auth: pg.Pool };
+export type { Pools };
 const audit = (db: pg.PoolClient, businessId: string, action: string, tillId: string, userId: string | null = null) =>
   db.query('INSERT INTO audit_event (business_id, user_id, till_id, action) VALUES ($1,$2,$3,$4)', [businessId, userId, tillId, action]);
 
@@ -64,10 +66,10 @@ export function ownerRoutes(pools: Pools, auth: ReturnType<typeof makeAuth>) {
 
   routes.get('/flags', ownerOnly, async c => c.json((await asBusiness(pools.app, c.var.businessId, db => db.query(
     `SELECT f.id, s.receipt_no AS "receiptNo", f.reason, l.name AS item, l.unit_price_pesewas::int AS "soldPesewas",
-       p.price_pesewas::int AS "pricePesewas", l.tax_class AS "soldClass", p.tax_class AS "itsClass"
+       coalesce(z.price_pesewas, p.price_pesewas)::int AS "pricePesewas", l.tax_class AS "soldClass", p.tax_class AS "itsClass"
      FROM sale_flag f JOIN sale s ON s.id = f.sale_id
      LEFT JOIN sale_line l ON l.sale_id = s.id AND l.line_no = substring(f.reason FROM '^line ([0-9]+):')::int
-     LEFT JOIN product p ON p.id = l.product_id
+     LEFT JOIN product p ON p.id = l.product_id LEFT JOIN product_size z ON z.id = l.size_id
      ORDER BY f.created_at DESC, s.receipt_no LIMIT 100`))).rows));
 
   routes.post('/tills', ownerOnly, async c => {
@@ -123,6 +125,7 @@ export function ownerRoutes(pools: Pools, auth: ReturnType<typeof makeAuth>) {
     return c.json({ revoked: true });
   });
 
+  productRoutes(routes, pools, ownerOnly);
   return routes;
 }
 

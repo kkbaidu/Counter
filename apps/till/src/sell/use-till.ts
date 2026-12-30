@@ -3,7 +3,11 @@ import { useEffect, useState } from 'react';
 import { connect, db, loadTill, queueLength, shop, till, type Till } from '../db.ts';
 import { keepPhotos } from './photo.tsx';
 
-export type Product = { id: string; name: string; price_pesewas: number; tax_class: 'standard' | 'exempt' | 'zero'; category: string | null; photo: string | null };
+export type Size = { id: string; product_id: string; name: string; pieces: number; price_pesewas: number; barcode: string | null };
+export type Product = {
+  id: string; name: string; price_pesewas: number; tax_class: 'standard' | 'exempt' | 'zero'; category: string | null; photo: string | null;
+  unit_name: string | null; barcode: string | null; sizes: Size[];
+};
 export type Shop = NonNullable<Awaited<ReturnType<typeof shop>>>;
 export type Sync = { state: 'synced' | 'waiting' | 'offline' | 'problem'; text: string };
 export type State = {
@@ -23,7 +27,9 @@ async function read(): Promise<State> {
     : waiting ? ['waiting', `Sending. ${waiting} sale(s) waiting.`]
     : status.hasSynced ? ['synced', 'Synced'] : ['waiting', 'Downloading the shop…'];
   const branch = await db.getOptional<{ name: string }>('SELECT name FROM branch WHERE code = ?', [till?.code.split('-')[0] ?? '']);
-  const products = await db.getAll<Product>('SELECT * FROM product ORDER BY name');
+  const sizes = await db.getAll<Size>('SELECT * FROM product_size WHERE active = 1 ORDER BY pieces, name');
+  const products = (await db.getAll<Product>('SELECT * FROM product WHERE coalesce(active, 1) = 1 ORDER BY name'))
+    .map(p => ({ ...p, sizes: sizes.filter(s => s.product_id === p.id) }));
   return { till: till && { ...till }, shop: await shop(), branch: branch?.name ?? '', products, sync: { state, text }, refused };
 }
 
@@ -43,7 +49,7 @@ export function useTill() {
     }
     const stop = new AbortController();
     db.onChangeWithCallback({ onChange: () => void refresh() },
-      { tables: ['product', 'business', 'branch', 'tax_rate', 'sale', 'rejected_write', 'device', 'ps_crud'], rawTableNames: true, throttleMs: 100, signal: stop.signal } as any);
+      { tables: ['product', 'product_size', 'business', 'branch', 'tax_rate', 'sale', 'rejected_write', 'device', 'ps_crud'], rawTableNames: true, throttleMs: 100, signal: stop.signal } as any);
     const unlisten = db.registerListener({ statusChanged: () => void refresh() });
     void refresh().then(() => { if (till && !till.revoked) void connect(); });
     return () => { gone = true; stop.abort(); unlisten(); };

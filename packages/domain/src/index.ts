@@ -1,6 +1,7 @@
 // Sale rules shared by the till and the server. No I/O. Money is integer pesewas.
 export const receiptNo = (tillCode: string, n: number) => `${tillCode}-${String(n).padStart(6, '0')}`;
 
+export * from './import.ts';
 export * from './money.ts';
 export * from './payment.ts';
 export * from './price.ts';

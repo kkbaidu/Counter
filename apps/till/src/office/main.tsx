@@ -7,13 +7,44 @@ import { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { call, NO_NET, Unreachable, type Business } from './api.ts';
 import { Code, Door, Setup, SignIn } from './door.tsx';
+import { Catalogue } from './catalogue.tsx';
+import './products.css';
 import { Tills } from './tills.tsx';
-import { Note } from '../ui.tsx';
+import { Icon, Note } from '../ui.tsx';
 
 type Screen =
   | { at: 'loading' | 'signin' | 'code' | 'unreachable' | 'not-owner' }
   | { at: 'setup' }
   | { at: 'tills'; business: Business; name: string };
+
+/** The frame around the signed-in pages. Which page is shown is in the address, so a reload stays put. */
+function Shop({ business, name, dark, onTheme, onSignOut }: { business: Business; name: string; dark: boolean; onTheme: () => void; onSignOut: () => void }) {
+  const [hash, setHash] = useState(location.hash);
+  useEffect(() => {
+    const changed = () => setHash(location.hash);
+    addEventListener('hashchange', changed);
+    return () => removeEventListener('hashchange', changed);
+  }, []);
+  const products = hash === '#products';
+  return <div className="shell">
+    <nav className="nav" aria-label="Screens">
+      <span className="logo" aria-hidden="true"><Icon name="storefront" bold /></span>
+      <a href="#tills" aria-current={products ? undefined : 'page'}><Icon name="devices" />Tills</a>
+      <a href="#products" aria-current={products ? 'page' : undefined}><Icon name="package" />Products</a>
+      <span className="avatar" title={`Signed in: ${name}`}>{name.slice(0, 1).toUpperCase()}</span>
+    </nav>
+    <div className="stage">
+      <header className="top">
+        <div className="who"><b>{business.name}</b><span className="muted small hide">{name}</span></div>
+        <button className="round" aria-label="Switch light or dark" onClick={onTheme}><Icon name={dark ? 'sun' : 'moon'} /></button>
+        <button className="round" aria-label="Sign out" title="Sign out" onClick={onSignOut}><Icon name="sign-out" /></button>
+      </header>
+      <main><div className="page">
+        {products ? <Catalogue businessId={business.id} onSignOut={onSignOut} /> : <Tills business={business} onSignOut={onSignOut} />}
+      </div></main>
+    </div>
+  </div>;
+}
 
 function App() {
   const [screen, setScreen] = useState<Screen>({ at: 'loading' });
@@ -48,7 +79,7 @@ function App() {
     case 'signin': return <SignIn onPassword={(typed, needsCode) => { setPassword(typed); if (needsCode) setScreen({ at: 'code' }); else void find(); }} />;
     case 'code': return <Code onDone={() => void find()} />;
     case 'setup': return <Setup password={password} onDone={() => void find()} />;
-    case 'tills': return <Tills business={screen.business} name={screen.name} dark={dark} onSignOut={signOut}
+    case 'tills': return <Shop business={screen.business} name={screen.name} dark={dark} onSignOut={signOut}
       onTheme={() => { localStorage.setItem('theme', dark ? 'light' : 'dark'); setDark(!dark); }} />;
     case 'not-owner': return <Door screen="not-owner"><h1>Owners only</h1>
       <p className="muted">This account is not an owner of a shop. Ask the owner.</p>

@@ -16,7 +16,7 @@ const LINE = ['line_no', 'tax_class', 'qty', 'unit_price_pesewas', 'line_discoun
   'base_pesewas', 'nhil_pesewas', 'getfund_pesewas', 'vat_pesewas', 'line_total_pesewas'] as const;
 
 type Sale = SaleRecord & { id: string; receipt_no: string; device_time: string };
-type Line = LineRecord & { id: string; product_id: string; name: string };
+type Line = LineRecord & { id: string; product_id: string; name: string; size_id: string | null; pieces: number };
 type Paid = Payment & { id: string };
 
 export async function applyTransaction(pool: pg.Pool, who: Who, ops: Op[]): Promise<Result> {
@@ -57,7 +57,7 @@ async function write(db: pg.PoolClient, who: Who, ops: Op[]): Promise<Result> {
   if (data.till_id !== who.tillId) throw new Rejected('sale belongs to another till');
   if (!String(sale.receipt_no).startsWith(who.tillCode + '-')) throw new Rejected('receipt number belongs to another till');
   if (lineOps.some(o => o.data?.sale_id !== sale.id)) throw new Rejected('line belongs to another sale');
-  const lines = lineOps.map(o => ({ ...o.data, id: o.id }) as Line).sort((a, b) => a.line_no - b.line_no);
+  const lines = lineOps.map(o => ({ ...o.data, id: o.id, size_id: o.data?.size_id ?? null, pieces: o.data?.pieces ?? 1 }) as Line).sort((a, b) => a.line_no - b.line_no);
   if (payOps.some(o => o.data?.sale_id !== sale.id)) throw new Rejected('payment belongs to another sale');
   const payments = payOps.map(o => ({ ...o.data, id: o.id }) as Paid);
   const flags = await check(db, who, sale, lines);
@@ -75,11 +75,11 @@ async function write(db: pg.PoolClient, who: Who, ops: Op[]): Promise<Result> {
   }
   for (const x of lines) {
     await db.query(
-      `INSERT INTO sale_line (id, business_id, sale_id, product_id, name, ${LINE.join()}) VALUES (${params(5 + LINE.length)})`,
-      [x.id, who.businessId, sale.id, x.product_id, x.name, ...LINE.map(k => x[k])]);
+      `INSERT INTO sale_line (id, business_id, sale_id, product_id, name, size_id, pieces, ${LINE.join()}) VALUES (${params(7 + LINE.length)})`,
+      [x.id, who.businessId, sale.id, x.product_id, x.name, x.size_id, x.pieces, ...LINE.map(k => x[k])]);
     await db.query(
       `INSERT INTO stock_movement (business_id, product_id, qty, kind, sale_line_id) VALUES ($1,$2,$3,'sale',$4)`,
-      [who.businessId, x.product_id, -x.qty, x.id]);
+      [who.businessId, x.product_id, -x.qty * x.pieces, x.id]); // stock is counted in pieces
   }
   for (const x of payments) {
     await db.query('INSERT INTO payment (id, business_id, sale_id, method, amount_pesewas) VALUES ($1,$2,$3,$4,$5)',
@@ -132,6 +132,12 @@ async function check(db: pg.PoolClient, who: Who, sale: Sale, lines: Line[]): Pr
     // only this business's products can be found
     const p = (await db.query('SELECT price_pesewas, tax_class FROM product WHERE id = $1', [l.product_id])).rows[0];
     if (!p) throw new Rejected('unknown product');
+    if (l.size_id) {
+      const size = (await db.query('SELECT price_pesewas, pieces FROM product_size WHERE id = $1 AND product_id = $2', [l.size_id, l.product_id])).rows[0];
+      if (!size) throw new Rejected('unknown size');
+      p.price_pesewas = size.price_pesewas;
+      if (size.pieces !== l.pieces) flags.push(`line ${l.line_no}: pieces in this size differ from the catalogue`);
+    } else if (l.pieces !== 1) throw new Rejected('only a larger size holds more than one piece');
     if (Number(p.price_pesewas) !== l.unit_price_pesewas) flags.push(`line ${l.line_no}: price differs from the catalogue`);
     if (p.tax_class !== l.tax_class) flags.push(`line ${l.line_no}: tax class differs from the catalogue`);
   }
@@ -144,8 +150,8 @@ async function sameAsStored(db: pg.PoolClient, who: Who, sale: Sale, lines: Line
   const head = (await db.query(`SELECT till_id, receipt_no, ${SALE.join()} FROM sale WHERE id = $1`, [sale.id])).rows[0];
   const headFields = ['till_id', 'receipt_no', ...SALE];
   if (!head || key(head, headFields) !== key({ ...sale, till_id: who.tillId }, headFields)) return false;
-  const stored = (await db.query(`SELECT id, product_id, ${LINE.join()} FROM sale_line WHERE sale_id = $1`, [sale.id])).rows;
-  const lineFields = ['id', 'product_id', ...LINE];
+  const stored = (await db.query(`SELECT id, product_id, size_id, pieces, ${LINE.join()} FROM sale_line WHERE sale_id = $1`, [sale.id])).rows;
+  const lineFields = ['id', 'product_id', 'size_id', 'pieces', ...LINE];
   const paid = (await db.query('SELECT id, method, amount_pesewas FROM payment WHERE sale_id = $1', [sale.id])).rows;
   const same = (a: object[], b: object[], fields: readonly string[]) => a.map(r => key(r, fields)).sort().join() === b.map(r => key(r, fields)).sort().join();
   return same(stored, lines, lineFields) && same(paid, payments, ['id', 'method', 'amount_pesewas']);

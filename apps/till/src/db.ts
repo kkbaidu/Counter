@@ -7,7 +7,7 @@ const API = 'http://127.0.0.1:56061';
 const SYNC = 'http://127.0.0.1:58081';
 
 export type Till = { id: string; code: string; credential: string; lastReceiptNo: number; revoked: boolean };
-export type CartLine = { product_id: string; name: string; qty: number; unit_price_pesewas: number; tax_class: TaxClass };
+export type CartLine = { product_id: string; name: string; qty: number; unit_price_pesewas: number; tax_class: TaxClass; size_id?: string | null; pieces?: number };
 
 // Only tells apart two tills tried side by side in one browser. Who the till is comes from enrolment.
 const slot = new URLSearchParams(location.search).get('till') ?? 'till';
@@ -117,7 +117,7 @@ export async function completeSale(lines: CartLine[], cashPesewas?: number) {
     if (owing_pesewas) throw new Error('the cash does not cover the sale');
     await insert(tx, 'sale', { id, till_id: me.id, receipt_no: receipt, device_time: now, ...sale });
     for (const [i, l] of figures.entries()) {
-      await insert(tx, 'sale_line', { id: uuidv7(), sale_id: id, product_id: lines[i]!.product_id, name: lines[i]!.name, ...l });
+      await insert(tx, 'sale_line', { id: uuidv7(), sale_id: id, product_id: lines[i]!.product_id, size_id: lines[i]!.size_id ?? null, pieces: lines[i]!.pieces ?? 1, name: lines[i]!.name, ...l });
     }
     await insert(tx, 'payment', { id: uuidv7(), sale_id: id, method: 'cash', amount_pesewas: cash });
     return { id, receipt, at: now, sale, settings, cash, change: change_pesewas };
@@ -125,7 +125,7 @@ export async function completeSale(lines: CartLine[], cashPesewas?: number) {
 }
 
 /** Column names come from our own code, never from input. */
-function insert(tx: { execute: (sql: string, values: unknown[]) => Promise<unknown> }, table: 'sale' | 'sale_line' | 'payment', row: Record<string, string | number | boolean>) {
+function insert(tx: { execute: (sql: string, values: unknown[]) => Promise<unknown> }, table: 'sale' | 'sale_line' | 'payment', row: Record<string, string | number | boolean | null>) {
   const columns = Object.keys(row);
   return tx.execute(`INSERT INTO ${table} (${columns.join()}) VALUES (${columns.map(() => '?').join()})`,
     Object.values(row).map(v => (typeof v === 'boolean' ? Number(v) : v)));

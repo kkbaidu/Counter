@@ -1,7 +1,7 @@
 // The database schema (plan, section 6). Change this, then `pnpm db:generate`.
 // Row-level security, grants and triggers are hand-written SQL in ../migrations.
 import { sql } from 'drizzle-orm';
-import { bigint, boolean, check, date, foreignKey, integer, jsonb, pgTable, text, timestamp, unique, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, customType, date, foreignKey, integer, jsonb, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { user } from './auth-schema.ts';
 
 export * from './auth-schema.ts';
@@ -49,11 +49,31 @@ export const product = pgTable('product', {
   taxClass: text('tax_class').notNull().default('standard'),
   category: text('category').notNull().default(''),
   photo: text('photo'), // a web address; the till keeps its own copy
+  unitName: text('unit_name').notNull().default('Each'), // what one piece is called
+  barcode: text('barcode'),
+  active: boolean('active').notNull().default(true), // off the tills; never deleted, as sales refer to it
 }, t => [
-  unique().on(t.businessId, t.id),
+  unique().on(t.businessId, t.id), uniqueIndex('product_barcode').on(t.businessId, t.barcode),
   check('product_price', sql`price_pesewas >= 0`),
   check('product_tax_class', TAX_CLASS),
 ]);
+
+// Another way a product is sold, such as a carton: `pieces` of it at its own price.
+export const productSize = pgTable('product_size', {
+  id: id(), businessId: businessId(), productId: uuid('product_id').notNull(),
+  name: text('name').notNull(), pieces: integer('pieces').notNull(), pricePesewas: money('price_pesewas'),
+  barcode: text('barcode'), active: boolean('active').notNull().default(true),
+}, t => [
+  unique().on(t.businessId, t.id), uniqueIndex('product_size_barcode').on(t.businessId, t.barcode),
+  foreignKey({ columns: [t.businessId, t.productId], foreignColumns: [product.businessId, product.id] }),
+  check('product_size_pieces', sql`pieces > 0`),
+  check('product_size_price', sql`price_pesewas >= 0`),
+]);
+
+const bytes = customType<{ data: Buffer }>({ dataType: () => 'bytea' });
+export const productPhoto = pgTable('product_photo', {
+  id: id(), businessId: businessId(), mime: text('mime').notNull(), data: bytes('data').notNull(),
+});
 
 export const sale = pgTable('sale', {
   id: uuid('id').primaryKey(), // UUIDv7 made on the till: the idempotency key
@@ -81,7 +101,10 @@ export const saleLine = pgTable('sale_line', {
   basePesewas: money('base_pesewas'), nhilPesewas: money('nhil_pesewas'),
   getfundPesewas: money('getfund_pesewas'), vatPesewas: money('vat_pesewas'),
   lineTotalPesewas: money('line_total_pesewas'),
+  sizeId: uuid('size_id'), pieces: integer('pieces').notNull().default(1), // pieces in one of `qty`
 }, t => [
+  foreignKey({ columns: [t.businessId, t.sizeId], foreignColumns: [productSize.businessId, productSize.id] }),
+  check('sale_line_pieces', sql`pieces > 0`),
   unique().on(t.saleId, t.lineNo), unique().on(t.businessId, t.id),
   foreignKey({ columns: [t.businessId, t.saleId], foreignColumns: [sale.businessId, sale.id] }),
   foreignKey({ columns: [t.businessId, t.productId], foreignColumns: [product.businessId, product.id] }),

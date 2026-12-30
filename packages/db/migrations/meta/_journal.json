@@ -71,6 +71,20 @@
       "when": 1798587486658,
       "tag": "0009_shop_name",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798590431623,
+      "tag": "0010_catalogue",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798590431909,
+      "tag": "0011_catalogue_security",
+      "breakpoints": true
     }
   ]
 }

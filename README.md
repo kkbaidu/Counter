@@ -50,6 +50,10 @@ pnpm owner:create
 
 Then, with `pnpm demo` running, open `http://localhost:5190/office.html` (use `localhost`, not `127.0.0.1`). The first sign-in sets up your authenticator app.
 
+## Products
+
+In the owner screens, **Products** adds, edits and imports what the shop sells. A spreadsheet needs a heading line and at least a name and a price column, saved as CSV. A barcode scanner works in the till's search box.
+
 ## Test
 
 ```bash
@@ -63,4 +67,4 @@ After changing `packages/sync/sync-config.yaml`, run `pnpm stack:down` and `pnpm
 `pnpm stack:up` also applies database migrations; after changing `packages/db/src/schema.ts`, run `pnpm db:generate`.
 
 Uses the Chromium that Playwright manages (`pnpm exec playwright install chromium` on a new machine).
-It deletes the sales and any added tills in the local test database. `pnpm stack:reset` removes the database entirely.
+It deletes the sales and any added tills in the local test database, and refuses to run if you have added products of your own. It also expects the sample products unchanged. `pnpm stack:reset` removes the database entirely.

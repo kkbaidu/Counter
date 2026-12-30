@@ -1,0 +1,72 @@
+/* Product screens (owner). Everything else comes from app.css and owner.css. */
+.head-row .acts{display:flex;gap:10px;flex-wrap:wrap}
+.acts button{background:var(--card);box-shadow:var(--shadow)}
+.acts button.primary{background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 70%,var(--accent-2)));box-shadow:0 10px 22px -10px var(--accent)}
+.page .tabs button{min-height:46px;padding:0 20px}
+.goods{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:16px}
+.good{display:flex;flex-direction:column;align-items:stretch;gap:2px;text-align:left;padding:8px 8px 14px;border-radius:22px;background:var(--card);box-shadow:var(--shadow);min-width:0}
+@media (hover:hover){.good:hover:not(:disabled){transform:translateY(-3px);box-shadow:var(--lift);filter:none}}
+.good .pic{aspect-ratio:4/3;border-radius:16px;margin-bottom:8px;display:grid;place-items:center;font-size:36px;color:var(--muted)}
+.good .name,.good .sub{padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.good .name{font-weight:700}
+.good strong{padding:4px 6px 0;font-size:1.125rem;font-weight:800;letter-spacing:-.02em}
+.good.hidden .pic{opacity:.45}
+.good .chip{margin:4px 6px 0}
+.chip.warn{background:var(--warn-bg);color:var(--warn)}
+
+.editor{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,7fr);gap:20px;align-items:start}
+.shoot{display:grid;gap:10px}
+.shoot .frame{aspect-ratio:1;border-radius:24px;background:var(--soft) center/cover no-repeat;display:grid;place-content:center;justify-items:center;gap:8px;color:var(--muted);text-align:center;padding:16px}
+.shoot .frame i{font-size:56px;color:var(--accent-2)}
+.shoot label{display:flex;align-items:center;justify-content:center;gap:8px;min-height:50px;border-radius:999px;background:var(--soft);font-weight:700;cursor:pointer}
+.shoot input{position:absolute;width:1px;height:1px;opacity:0}
+.shoot label:focus-within{outline:3px solid var(--accent-2);outline-offset:2px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.unit{background:var(--soft);border-radius:20px;padding:12px;display:grid;grid-template-columns:minmax(0,4fr) minmax(0,2fr) minmax(0,3fr);gap:8px}
+.unit input,.editor .unit input{background:var(--card)}
+.unit label{display:grid;gap:4px;font-size:.8125rem;font-weight:700;min-width:0}
+.unit .code{grid-column:1/-1;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:10px}
+.unit .drop{grid-column:1/-1;justify-self:end;min-height:40px;background:none;color:var(--muted);font-size:.8125rem}
+.add-unit{justify-self:start;background:var(--tint)}
+.err{color:var(--bad);font-weight:600;font-size:.8125rem}
+input[aria-invalid=true]{border-color:var(--bad)}
+
+.steps3{display:flex;gap:8px;list-style:none;flex-wrap:wrap}
+.steps3 li{display:flex;align-items:center;gap:8px;padding:6px 16px 6px 6px;border-radius:999px;background:var(--card);box-shadow:var(--shadow);font-weight:700;color:var(--muted)}
+.steps3 b{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:var(--soft)}
+.steps3 li[aria-current]{color:var(--ink)}
+.steps3 li[aria-current] b{background:var(--accent);color:#fff}
+.narrow{max-width:760px;width:100%;margin:0 auto;display:grid;gap:16px}
+.drop-zone{display:grid;justify-items:center;gap:10px;text-align:center;border:2px dashed var(--hair);border-radius:24px;padding:36px 20px;background:var(--card);cursor:pointer}
+.drop-zone i{font-size:64px;color:var(--accent-2)}
+.drop-zone input{position:absolute;width:1px;height:1px;opacity:0}
+.drop-zone:focus-within{outline:3px solid var(--accent-2)}
+.links{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+.match{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);gap:8px 14px;align-items:center}
+.match>b,.match>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.sums .card{display:grid;gap:2px}
+.sums b{font-size:2rem;font-weight:800;letter-spacing:-.04em}
+.done{justify-items:center;text-align:center;padding:40px 20px}
+
+@media (max-width:760px){
+  .goods{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .editor{grid-template-columns:minmax(0,1fr)}
+  .shoot .frame{aspect-ratio:16/9}
+  .two{grid-template-columns:minmax(0,1fr)}
+  .unit{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .unit .n{grid-column:1/-1}
+  .match{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .match .eg{display:none}
+  .match select{padding:0 8px}
+  .sums{gap:8px}.sums .card{padding:12px}.sums b{font-size:1.5rem}
+}
+.narrow .links button,.narrow>.row button:not(.primary){background:var(--card);box-shadow:var(--shadow)}
+/* Save stays in view however long the list of sizes is */
+.editor>.stack>.row{position:sticky;bottom:-22px;background:var(--card);padding:10px 0 12px}
+@media (max-width:760px){
+  .steps3{flex-wrap:nowrap;gap:6px}
+  .steps3 li{gap:6px;padding:4px 10px 4px 4px;font-size:.75rem;white-space:nowrap}
+  .steps3 b{width:24px;height:24px}
+  .editor>.stack>.row{bottom:-16px}
+}

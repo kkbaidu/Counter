@@ -11,7 +11,15 @@ import { completeSale, db, enrol, loadTill, queueLength } from '../db.ts';
 import { Dialog, Icon, Note, useEnter } from '../ui.tsx';
 import { money, Pay, Receipt, taxRows, type Done, type Line } from './pay.tsx';
 import { Photo } from './photo.tsx';
-import { useTill, type Product, type State } from './use-till.ts';
+import { useTill, type Product, type Size, type State } from './use-till.ts';
+
+/** One cart line: a product as a single piece, or in one of its sizes. */
+function lineOf(p: Product, size?: Size, qty = 1): Line {
+  return {
+    key: size?.id ?? p.id, product_id: p.id, size_id: size?.id ?? null, pieces: size?.pieces ?? 1,
+    name: size ? `${p.name} (${size.name})` : p.name, qty, unit_price_pesewas: size?.price_pesewas ?? p.price_pesewas, tax_class: p.tax_class, photo: p.photo,
+  };
+}
 
 // one browser can hold two tills side by side, each with its own held sale
 const HELD = `held-${new URLSearchParams(location.search).get('till') ?? 'till'}`;
@@ -48,10 +56,16 @@ function fly(from: HTMLElement) {
   setTimeout(() => copy.remove(), 1200);
 }
 
+function Unit({ line, product, onPick }: { line: Line; product?: Product; onPick: (line: Line, p: Product, size?: Size) => void }) {
+  if (!product?.sizes.length) return <span className="muted small">{money(line.unit_price_pesewas)} each</span>;
+  return <select aria-label={`Unit for ${product.name}`} value={line.size_id ?? ''} onChange={e => onPick(line, product, product.sizes.find(s => s.id === e.target.value))}>
+    <option value="">{product.unit_name || 'Each'}</option>{product.sizes.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select>;
+}
+
 function Sell({ state }: { state: State }) {
   const { products, shop, till } = state;
   const [cart, setCart] = useState<Line[]>([]);
-  const [held, setHeld] = useState<Line[]>(() => JSON.parse(localStorage.getItem(HELD) ?? '[]'));
+  const [held, setHeld] = useState<Line[]>(() => (JSON.parse(localStorage.getItem(HELD) ?? '[]') as Line[]).map(l => ({ ...l, key: l.key ?? l.product_id })));
   const [category, setCategory] = useState('All');
   const [find, setFind] = useState('');
   const [open, setOpen] = useState(false); // the cart, on a phone
@@ -60,17 +74,33 @@ function Sell({ state }: { state: State }) {
   const search = useRef<HTMLInputElement>(null);
   const tiles = useEnter<HTMLDivElement>('.tile', `${category}:${products.length > 0}`);
 
-  const matches = products.filter(p => (category === 'All' || p.category === category) && p.name.toLowerCase().includes(find.trim().toLowerCase()));
+  const matches = products.filter(p => (category === 'All' || p.category === category) && (p.name.toLowerCase().includes(find.trim().toLowerCase()) || [p.barcode, ...p.sizes.map(s => s.barcode)].includes(find.trim())));
   const categories = [...new Set(products.map(p => p.category).filter((c): c is string => !!c))].sort();
   const priced = cart.length && shop ? priceSale({ ...shop, lines: cart, date: new Date().toISOString().slice(0, 10) }) : null;
   const total = priced?.total_pesewas ?? 0;
   const items = cart.reduce((n, l) => n + l.qty, 0);
   const canSell = !!till && !till.revoked && !!priced;
 
-  const add = (p: Product) => setCart(c => c.some(l => l.product_id === p.id)
-    ? c.map(l => l.product_id === p.id ? { ...l, qty: l.qty + 1 } : l)
-    : [...c, { product_id: p.id, name: p.name, qty: 1, unit_price_pesewas: p.price_pesewas, tax_class: p.tax_class, photo: p.photo }]);
-  const step = (id: string, by: number) => setCart(c => c.map(l => l.product_id === id ? { ...l, qty: l.qty + by } : l).filter(l => l.qty > 0));
+  const add = (p: Product, size?: Size) => setCart(c => c.some(l => l.key === (size?.id ?? p.id))
+    ? c.map(l => l.key === (size?.id ?? p.id) ? { ...l, qty: l.qty + 1 } : l)
+    : [...c, lineOf(p, size)]);
+  const step = (key: string, by: number) => setCart(c => c.map(l => l.key === key ? { ...l, qty: l.qty + by } : l).filter(l => l.qty > 0));
+  /** Sells the same product in another size, joining a line already in that size. */
+  const resize = (line: Line, p: Product, size?: Size) => setCart(c => {
+    const next = lineOf(p, size, line.qty);
+    const other = c.find(l => l.key === next.key && l.key !== line.key);
+    return c.filter(l => l !== other).map(l => l.key === line.key ? { ...next, qty: next.qty + (other?.qty ?? 0) } : l);
+  });
+  /** Enter in the search box: a scanned barcode picks its own size, otherwise the first match. */
+  function enterSearch() {
+    const typed = find.trim();
+    if (!typed) return;
+    for (const p of products) {
+      const size = p.sizes.find(s => s.barcode === typed);
+      if (size || p.barcode === typed) { add(p, size); return setFind(''); }
+    }
+    if (matches[0]) { add(matches[0]); setFind(''); }
+  }
   const hold = (next: Line[]) => { localStorage.setItem(HELD, JSON.stringify(next)); setHeld(next); };
   const resume = !cart.length && held.length > 0;
 
@@ -87,15 +117,15 @@ function Sell({ state }: { state: State }) {
     <section className="shelf" aria-label="Products">
       <div className="find"><Icon name="magnifying-glass" />
         <label className="sr" htmlFor="find">Search products</label>
-        <input id="find" ref={search} type="search" autoComplete="off" spellCheck={false} placeholder="Search products…" value={find} onChange={e => setFind(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Enter' && find.trim() && matches[0]) { add(matches[0]); setFind(''); } }} /></div>
+        <input id="find" ref={search} type="search" autoComplete="off" spellCheck={false} placeholder="Scan or search products…" value={find} onChange={e => setFind(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') enterSearch(); }} /></div>
       {categories.length > 0 && <div className="tabs" role="group" aria-label="Category">{['All', ...categories].map(c =>
         <button key={c} aria-pressed={c === category} onClick={() => setCategory(c)}><Photo src={(c === 'All' ? products : products.filter(p => p.category === c))[0]?.photo} />{c}</button>)}</div>}
       <div className="tiles" id="products" ref={tiles}>
         {matches.map(p => {
-          const count = cart.find(l => l.product_id === p.id)?.qty;
+          const count = cart.filter(l => l.product_id === p.id).reduce((n, l) => n + l.qty, 0);
           return <button className="tile" key={p.id} onClick={e => { add(p); if (e.detail) fly(e.currentTarget); }}>
-            <Photo className="pic" src={p.photo} />{count && <span className="count">{count}</span>}
+            <Photo className="pic" src={p.photo} />{count > 0 && <span className="count">{count}</span>}
             <span className="name">{p.name}</span>
             <span className="meta"><strong>{money(p.price_pesewas)}</strong><span className="plus"><Icon name="plus" bold /></span></span></button>;
         })}
@@ -111,11 +141,11 @@ function Sell({ state }: { state: State }) {
           onClick={() => { if (resume) { setCart(held); hold([]); } else { hold(cart); setCart([]); } }}><Icon name={resume ? 'play' : 'pause'} /></button>
         <button className="round" aria-label="Clear sale" title="Clear sale" disabled={!cart.length} onClick={() => setDialog('clear')}><Icon name="trash" /></button>
         <button className="round close" aria-label="Back to products" onClick={() => setOpen(false)}><Icon name="x" bold /></button></span></header>
-      {cart.length ? <ul className="lines">{cart.map(l => <li className="line" key={l.product_id}>
+      {cart.length ? <ul className="lines">{cart.map(l => <li className="line" key={l.key}>
         <Photo src={l.photo} /><span className="nm">{l.name}</span><span className="amt">{money(l.qty * l.unit_price_pesewas)}</span>
-        <span className="ctl"><span className="stepper"><button aria-label={`One less ${l.name}`} onClick={() => step(l.product_id, -1)}><Icon name="minus" bold /></button>
-          <output>{l.qty}</output><button aria-label={`One more ${l.name}`} onClick={() => step(l.product_id, 1)}><Icon name="plus" bold /></button></span>
-          <span className="muted small">{money(l.unit_price_pesewas)} each</span></span></li>)}</ul>
+        <span className="ctl"><span className="stepper"><button aria-label={`One less ${l.name}`} onClick={() => step(l.key, -1)}><Icon name="minus" bold /></button>
+          <output>{l.qty}</output><button aria-label={`One more ${l.name}`} onClick={() => step(l.key, 1)}><Icon name="plus" bold /></button></span>
+          <Unit line={l} product={products.find(p => p.id === l.product_id)} onPick={resize} /></span></li>)}</ul>
         : <div className="lines empty"><Icon name="basket" /><b>Ready for the next customer</b><span>Tap a product, or search for it.</span></div>}
       <div className="foot">
         {priced && priced.taxes.length > 0 && <div>{taxRows(priced, shop!, new Date().toISOString().slice(0, 10)).map(([k, v]) =>

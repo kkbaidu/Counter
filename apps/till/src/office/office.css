@@ -57,3 +57,4 @@
 .form .secret .round{background:none;box-shadow:none}
 .form .qr{display:block}
 .form div.f{display:grid;gap:8px}
+.stack-page{display:grid;grid-template-columns:minmax(0,1fr);gap:18px}

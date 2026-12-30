@@ -19,8 +19,7 @@ function explain(f: Flag) {
 
 type Open = { kind: 'code'; till: Till; code: string; until: number } | { kind: 'off'; till: Till } | { kind: 'flags'; flags: Flag[] } | { kind: 'add' } | null;
 
-export function Tills({ business, name, dark, onTheme, onSignOut }:
-  { business: Business; name: string; dark: boolean; onTheme: () => void; onSignOut: () => void }) {
+export function Tills({ business, onSignOut }: { business: Business; onSignOut: () => void }) {
   const [data, setData] = useState<{ tills: Till[]; branches: Branch[] } | null>(null);
   const [dialog, setDialog] = useState<Open>(null);
   const [problem, setProblem] = useState('');
@@ -65,19 +64,8 @@ export function Tills({ business, name, dark, onTheme, onSignOut }:
   const flagged = flaggedTills.reduce((n, t) => n + t.flagged, 0);
   const off = busy || !online;
 
-  return <div className="shell">
-    <nav className="nav" aria-label="Screens">
-      <span className="logo" aria-hidden="true"><Icon name="storefront" bold /></span>
-      <a href="/office.html" aria-current="page"><Icon name="devices" />Tills</a>
-      <span className="avatar" title={`Signed in: ${name}`}>{name.slice(0, 1).toUpperCase()}</span>
-    </nav>
-    <div className="stage">
-      <header className="top">
-        <div className="who"><b>{business.name}</b><span className="muted small hide">{name}</span></div>
-        <button className="round" aria-label="Switch light or dark" onClick={onTheme}><Icon name={dark ? 'sun' : 'moon'} /></button>
-        <button className="round" aria-label="Sign out" title="Sign out" onClick={onSignOut}><Icon name="sign-out" /></button>
-      </header>
-      <main><div className="page" ref={ref}>
+  return <>
+    <div className="stack-page" ref={ref}>
         <div className="head-row"><h1>Tills</h1>
           <button className="primary" disabled={off || !data} onClick={() => setDialog({ kind: 'add' })}><Icon name="plus" bold />Add a till</button></div>
         {(!online || problem) && <Note kind="warn" icon="cloud-slash">{problem || NO_NET}</Note>}
@@ -100,7 +88,6 @@ export function Tills({ business, name, dark, onTheme, onSignOut }:
               : <button className="primary" disabled={off} onClick={() => void newCode(t)}>{t.status === 'off' ? 'Set up again' : 'Set up'}</button>}</div>
           </article>;
         })}</div>
-      </div></main>
     </div>
 
     {dialog?.kind === 'code' && <CodeDialog {...dialog} onClose={close} />}
@@ -131,7 +118,7 @@ export function Tills({ business, name, dark, onTheme, onSignOut }:
         <button className="primary" disabled={off}>Add till</button>
       </form>
     </Dialog>}
-  </div>;
+  </>;
 }
 
 function CodeDialog({ till, code, until, onClose }: { till: Till; code: string; until: number; onClose: () => void }) {

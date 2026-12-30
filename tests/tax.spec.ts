@@ -16,6 +16,8 @@ test('a till records the tax on a sale made offline, and the server keeps it', a
   await till.tapSale(till.page, 'Perfume rice 5kg', 'Bottled water');
   net.restore();
   await expect(till.page.locator('#sync')).toHaveText('Synced');
+  // this runs after hundreds of sales have been made and cleared: a new till must still start at 1
+  expect(await till.receipts()).toEqual(['MAD-1-000001']);
   // rice is standard rated and tax inclusive; the sample data marks water exempt
   await expect.poll(async () => (await sql.query('SELECT total_pesewas, base_pesewas, nhil_pesewas, getfund_pesewas, vat_pesewas FROM sale')).rows)
     .toEqual([{ total_pesewas: '11800', base_pesewas: '9882', nhil_pesewas: '240', getfund_pesewas: '240', vat_pesewas: '1438' }]);

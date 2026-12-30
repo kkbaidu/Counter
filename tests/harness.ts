@@ -100,7 +100,7 @@ export class Device {
     await this.open();
     await this.giveCode(await enrolmentCode(this.sql, this.code));
     await expect(this.page.locator('#sync')).toHaveText('Synced');
-    await expect(this.page.locator('#products button')).toHaveCount(6);
+    await expect(this.page.locator('#products').getByRole('button', { name: 'Spaghetti 500g' })).toBeVisible();
     await this.page.evaluate(() => navigator.serviceWorker.ready);
     // the previous test's sales are cleared on the server; wait until that has reached this new till
     if (expectEmpty) await expect.poll(() => this.receipts()).toEqual([]);
@@ -146,10 +146,14 @@ export const test = base.extend<{ net: Net; sql: pg.Client; device: (code?: stri
     const db = new pg.Client({ host: '127.0.0.1', port: 55432, database: 'counter', user: 'postgres', password: process.env.PG_ADMIN_PASSWORD });
     db.on('error', () => {});
     await db.connect();
+    // the reset removes products the tests added, so it must not run over ones a person added
+    const theirs = await db.query(`SELECT name FROM product WHERE business_id = '${SHOP}' AND id::text NOT LIKE '00000000-0000-4000-9000-%' AND name NOT LIKE 'Test %' LIMIT 3`);
+    if (theirs.rowCount) throw new Error(`the local database has your own products (${theirs.rows.map(r => r.name).join(', ')}). The tests would clash with them.`);
     // Test reset only. DELETE, because a TRUNCATE did not reach tills through PowerSync.
     // 'replica' switches off the append-only triggers for this one session.
     await db.query(`SET session_replication_role = replica;
-      DELETE FROM audit_event; DELETE FROM enrolment_code; DELETE FROM till_credential; DELETE FROM sale_flag; DELETE FROM payment; DELETE FROM stock_movement; DELETE FROM sale_line; DELETE FROM sale; DELETE FROM rejected_write;
+      DELETE FROM audit_event; DELETE FROM enrolment_code; DELETE FROM till_credential; DELETE FROM sale_flag; DELETE FROM payment; DELETE FROM stock_movement; DELETE FROM sale_line; DELETE FROM sale; DELETE FROM rejected_write; DELETE FROM product_size; DELETE FROM product_photo;
+      DELETE FROM product WHERE business_id = '${SHOP}' AND name LIKE 'Test %';
       DELETE FROM till WHERE business_id = '${SHOP}' AND id NOT IN ('${tillId('MAD-1')}', '${tillId('MAD-2')}');
       SET session_replication_role = origin`);
     await use(db);
